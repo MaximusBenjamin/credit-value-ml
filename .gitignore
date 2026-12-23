@@ -1,6 +1,12 @@
-data/
+# Data and run outputs are never committed. The leading slash matters:
+# a bare "data/" would also hide the src/cvml/data package.
+/data/
+/out/
+*.parquet
+*.pt
+
 .venv/
 __pycache__/
+.hypothesis/
 .env
 .DS_Store
-*.parquet

@@ -1,0 +1,49 @@
+# Every date, threshold and seed of the study. Read by cvml.config.
+# Unknown or missing keys are errors.
+
+base_seed = 20261223
+
+# Return months, both ends included.
+[periods]
+warmup = { first = "2002-08", last = "2007-12" }
+development = { first = "2008-01", last = "2018-12" }
+holdout = { first = "2019-01", last = "2025-11" }
+
+[universe]
+# A bond-month is eligible when cs > min_spread_exclusive, md_dur is present
+# and ret_type == eligible_ret_type. It is high yield when spc_rat == hy_spc_rat.
+min_spread_exclusive = 0.0
+eligible_ret_type = "standard"
+hy_spc_rat = 11
+
+[inputs]
+tmat_cap_years = 40.0
+vol12_window_months = 12
+vol12_min_values = 6
+# Stock-signal rows after this month are discarded at load.
+stock_last_month = "2025-12"
+
+[protocol]
+folds = 5
+fold_assignments = 5
+train_months = 12
+half_life_months = 3.0
+
+[models]
+net_seeds_per_assignment = 2
+tuning_trials = 100
+
+[portfolio]
+quantiles = 5
+neutral_dts_groups = 5
+min_bonds_per_month = 50
+cost_multipliers = [0.5, 1.0, 2.0]
+
+[statistics]
+hac_lags = 12
+bootstrap_draws = 10000
+bootstrap_mean_block_months = 12
+
+[decision]
+# HAC t-statistic the development-period difference must reach, after Holm.
+min_t_stat = 2.0
