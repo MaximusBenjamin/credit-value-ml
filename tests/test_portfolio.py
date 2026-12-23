@@ -582,7 +582,7 @@ def test_C33_scale_and_a_monthly_constant_change_nothing() -> None:
         assert_frame_equal(sorts.backtest(_book(), changed).weights, base.weights)
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=100, deadline=None)  # three months each
 @given(seed=st.integers(0, 2**32 - 1), decimals=st.sampled_from([1, 2]))
 def test_C33_equal_neutral_signals_follow_the_tie_rule_across_dts_groups(
     seed: int, decimals: int
@@ -606,7 +606,6 @@ def test_C33_equal_neutral_signals_follow_the_tie_rule_across_dts_groups(
         CONFIG.base_seed,
     )
     neutral = neutralise(table, 5)
-    got = equal_groups(neutral, ("month", "hy"), "neutral", 5, "quintile")
 
     exact: dict[tuple[int, bool, int], list[Fraction]] = {}
     for row in neutral.iter_rows(named=True):
@@ -622,8 +621,13 @@ def test_C33_equal_neutral_signals_follow_the_tie_rule_across_dts_groups(
         for (month, _), bonds in order.items()
         for rank, (_, _, cusip) in enumerate(sorted(bonds))
     }
-    assert {(r["month"], r["cusip"]): r["quintile"] for r in got.iter_rows(named=True)} == expected
-    assert "_run" not in got.columns
+    # A constant or a scale changes neither the exact order nor the quintiles.
+    for changed in (pl.col("signal"), pl.col("signal") + 0.7, pl.col("signal") * 1e-7):
+        ranked = neutralise(table.with_columns(signal=changed), 5)
+        got = equal_groups(ranked, ("month", "hy"), "neutral", 5, "quintile")
+        quintiles = {(r["month"], r["cusip"]): r["quintile"] for r in got.iter_rows(named=True)}
+        assert quintiles == expected
+        assert "_run" not in got.columns
 
 
 def test_C33_a_signal_with_one_decimal_is_not_reordered_by_rounding() -> None:

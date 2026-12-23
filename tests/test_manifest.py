@@ -328,20 +328,24 @@ def _bonds(raw: dict[str, Path]) -> pl.DataFrame:
     return panel.build_panel(raw[PANEL])
 
 
-# Every function that takes a raw file from the raw folder, with the file it takes.
-READERS: dict[str, tuple[str, Callable[[pl.DataFrame, Path], object]]] = {
-    "build_panel": (PANEL, lambda bonds, out: panel.build_panel()),
-    "load_panel": (PANEL, lambda bonds, out: panel.load_panel(derived=out, commit="c")),
+# Every function that takes a raw file from the raw folder, with the file it takes. Each is
+# called with the bonds, a folder for derived tables and a path, None for the raw folder.
+READERS: dict[str, tuple[str, Callable[[pl.DataFrame, Path, Path | None], object]]] = {
+    "build_panel": (PANEL, lambda bonds, out, path: panel.build_panel(path)),
+    "load_panel": (PANEL, lambda bonds, out, path: panel.load_panel(path, out, commit="c")),
     "published_signal_returns": (
         PANEL,
-        lambda bonds, out: calendar.published_signal_returns("cs"),
+        lambda bonds, out, path: calendar.published_signal_returns("cs", path),
     ),
-    "load_stock": (STOCK, lambda bonds, out: equity.load_stock()),
-    "period_spreads": (DAILY, lambda bonds, out: daily.period_spreads(bonds)),
-    "spread_coverage": (DAILY, lambda bonds, out: daily.spread_coverage(bonds)),
-    "dealer_spread_by_year": (DAILY, lambda bonds, out: daily.dealer_spread_by_year()),
-    "convexity_check": (DAILY, lambda bonds, out: daily.convexity_check(bonds, bonds=3)),
-    "load_published": (FACTORS, lambda bonds, out: reconcile.load_published()),
+    "load_stock": (STOCK, lambda bonds, out, path: equity.load_stock(path)),
+    "period_spreads": (DAILY, lambda bonds, out, path: daily.period_spreads(bonds, path)),
+    "spread_coverage": (DAILY, lambda bonds, out, path: daily.spread_coverage(bonds, path)),
+    "dealer_spread_by_year": (DAILY, lambda bonds, out, path: daily.dealer_spread_by_year(path)),
+    "convexity_check": (
+        DAILY,
+        lambda bonds, out, path: daily.convexity_check(bonds, path, bonds=3),
+    ),
+    "load_published": (FACTORS, lambda bonds, out, path: reconcile.load_published(path)),
 }
 
 
@@ -360,22 +364,27 @@ def test_C02_a_reader_refuses_a_file_that_is_not_the_pinned_one(
 ) -> None:
     file, read = READERS[name]
     bonds = _bonds(raw)
-    read(bonds, tmp_path / "derived")
+    read(bonds, tmp_path / "derived", None)
     _change_one_byte(raw[file])
     with pytest.raises(ManifestError, match=rf"{file}: has SHA-256"):
-        read(bonds, tmp_path / "derived")
+        read(bonds, tmp_path / "derived", None)
     raw[file].unlink()
     with pytest.raises(ManifestError, match=rf"{file}: is missing"):
-        read(bonds, tmp_path / "derived")
+        read(bonds, tmp_path / "derived", None)
 
 
-def test_C02_a_path_handed_in_is_not_compared(raw: dict[str, Path], tmp_path: Path) -> None:
-    other = generate(SyntheticSettings(n_issuers=5, n_months=4), seed=9)
-    path = tmp_path / PANEL
-    other.panel.write_parquet(path)
-    assert panel.build_panel(path).height == other.panel.height
-    loaded = panel.load_panel(path, tmp_path / "derived", commit="c")
-    assert loaded.height == other.panel.height
+@pytest.mark.parametrize("name", READERS)
+def test_C02_a_wrong_file_is_read_only_from_a_path_handed_in(
+    raw: dict[str, Path], tmp_path: Path, name: str
+) -> None:
+    file, read = READERS[name]
+    bonds = _bonds(raw)
+    # A table that reads well, in a file that is not the pinned one.
+    pl.read_parquet(raw[file]).write_parquet(raw[file], compression="uncompressed")
+    with pytest.raises(ManifestError, match=file):
+        read(bonds, tmp_path / "derived", None)
+    assert not (tmp_path / "derived").exists()
+    read(bonds, tmp_path / "derived", raw[file])
 
 
 @pytest.fixture
