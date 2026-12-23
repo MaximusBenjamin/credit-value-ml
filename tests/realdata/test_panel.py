@@ -97,23 +97,29 @@ def test_C09_real_panel_defaults(table: pl.DataFrame, forward: pl.DataFrame) -> 
     assert counts["reached"] == 1106
     assert events.height - counts["reached"] == 424
 
+    # Whether the row one month before a reached default is in the universe (no returns).
+    keys = ["cusip", "month"]
+    month_before = events.filter(reason="reached").select("cusip", month=pl.col("month") - 1)
+    flagged = month_before.join(
+        table.select(*keys, "eligible", "ineligible_reason"), on=keys, validate="1:1"
+    )
+    whole = dict(flagged.group_by("ineligible_reason").len().iter_rows())
+    print(f"all months: flags the month before {whole}")
+    # None is in default already. Some have no spread, so section 4.2 keeps them out.
+    assert flagged.height == 1106
+    assert set(whole) <= {None, "no_spread"}
+
     # In development months every reached default is in the return of the month before.
     reached = events.filter((pl.col("reason") == "reached") & (pl.col("month") <= DEVELOPMENT_END))
-    before = (
-        reached.select("cusip", month=pl.col("month") - 1)
-        .join(
-            table.select("cusip", "month", "eligible", "ineligible_reason"), on=["cusip", "month"]
-        )
-        .join(forward, on=["cusip", "month"])
-    )
-    flags = dict(before.group_by("ineligible_reason").len().iter_rows())
+    before = reached.select("cusip", month=pl.col("month") - 1).join(forward, on=keys)
+    with_flags = before.join(flagged, on=keys, validate="1:1")
+    flags = dict(with_flags.group_by("ineligible_reason").len().iter_rows())
     print(f"development: {before.height} reached, flags the month before {flags}")
     print(f"missing next return: {before['next_ret_vw'].null_count()}")
-    assert before.height == reached.height > 0
+    assert with_flags.height == before.height == reached.height > 0
     assert set(before["status"]) == {"next_month"}
     assert set(before["next_ret_type"]) == {"default_evnt"}
-    assert "in_default" not in flags
-    assert before.filter("eligible")["next_ret_vw"].null_count() == 0
+    assert before["next_ret_vw"].null_count() == 0
 
 
 def test_C11_real_panel_row_accounting(caplog: pytest.LogCaptureFixture) -> None:
