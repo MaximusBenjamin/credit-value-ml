@@ -1,8 +1,7 @@
 """What tuning and the long runs share, so that they cannot differ.
 
 The target and the rows of a universe, the seed and folds digest of a unit of
-work, the retuning calendar and one way to fit a tuned model: L1 for now, the
-others come with tuning.
+work, the retuning calendar and one way to fit L1, M1 and M2.
 
 Months are month indices, ``year * 12 + month``. A month here is the formation
 month: signals are made in it and the return comes in the month after.
@@ -10,7 +9,7 @@ month: signals are made in it and the return comes in the month after.
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import polars as pl
@@ -18,7 +17,7 @@ from numpy.typing import NDArray
 
 from cvml.config import Config
 from cvml.models.linear import L1
-from cvml.models.protocol import Split, assign_folds, fit_predict
+from cvml.models.protocol import Model, Split, assign_folds, fit_predict
 
 __all__ = [
     "Loss",
@@ -98,33 +97,73 @@ def fit_splits(
     huber_slope: float | None = None,
     seeds: int = 1,
     device: str = "cpu",
+    columns: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """Fit ``model`` with ``settings`` on every split and predict its score rows.
 
-    ``X`` holds the inputs that model reads and ``y`` the target, both with one
-    row per panel row. ``unit`` is the seed text, the name of the unit of work
-    without the model. ``base_seed``, ``huber_slope`` and ``device`` are for the
-    models that draw, have a Huber loss or use a GPU: ``l1`` does none of that.
+    ``X`` holds the inputs that model reads and ``y`` the target, four columns of
+    0 and 1 for the ``ordinal`` loss; both have one row per panel row. ``unit`` is
+    the seed text: the name of the unit of work without the model. ``columns``
+    names the columns of ``X`` for ``m1`` where they are not all the inputs, so
+    that it still knows which of them is a category.
 
-    Returns one row per split and scored row: ``row`` (the position in the
-    panel), ``assignment``, ``fold``, ``seed`` and ``predicted``.
+    Returns one row per split, seed and scored row: ``row`` (the position in the
+    panel), ``assignment``, ``fold``, ``seed``, and ``predicted``, or ``p1`` to
+    ``p4``, the probability of being above each cut.
     """
-    if model != "l1":
-        raise ValueError(f"fit_splits cannot fit {model!r}: only l1 so far")
-    if loss != "squared" or seeds != 1:
+    if model == "m2":
+        # Imported here: the module needs PyTorch to train.
+        from cvml.models import mlp
+
+        return mlp.fit_predict_splits(
+            X,
+            y,
+            splits,
+            mlp.Settings(**settings),  # type: ignore[arg-type]
+            loss=loss,
+            unit=unit,
+            seeds=seeds,
+            base_seed=base_seed,
+            huber_slope=huber_slope,
+            device=device,
+        )
+    if model not in ("l1", "m1"):
+        raise ValueError(f"unknown model: {model!r}")
+    if model == "l1" and (loss != "squared" or seeds != 1):
         raise ValueError("l1 has the squared loss and no seeds")
 
     parts = []
     for split in splits:
-        parts.append(
-            pl.DataFrame(
-                {
-                    "row": split.score,
-                    "assignment": pl.Series([split.assignment] * split.score.size, dtype=pl.Int64),
-                    "fold": pl.Series([split.fold] * split.score.size, dtype=pl.Int64),
-                    "seed": np.zeros(split.score.size, dtype=np.int64),
-                    "predicted": fit_predict(L1(**settings), X, y, split),
-                }
+        for seed in range(seeds):
+            fitted: Model
+            if model == "l1":
+                fitted = L1(**settings)
+            else:
+                from cvml.models.xgb import M1
+
+                options: dict[str, Any] = dict(settings)
+                if columns is not None:
+                    options["columns"] = columns
+                fitted = M1(
+                    **options,
+                    loss=loss,
+                    huber_slope=huber_slope,
+                    seed=unit_seed(f"{unit}|{seed}", base_seed),
+                    device=device,
+                )
+            values = fit_predict(fitted, X, y, split)
+            names = ["p1", "p2", "p3", "p4"] if loss == "ordinal" else ["predicted"]
+            values = values.reshape(split.score.size, len(names)).astype(np.float64)
+            rows = split.score.size
+            parts.append(
+                pl.DataFrame(
+                    {
+                        "row": split.score,
+                        "assignment": pl.Series([split.assignment] * rows, dtype=pl.Int64),
+                        "fold": pl.Series([split.fold] * rows, dtype=pl.Int64),
+                        "seed": np.full(rows, seed),
+                        **{name: values[:, i] for i, name in enumerate(names)},
+                    }
+                )
             )
-        )
     return pl.concat(parts)

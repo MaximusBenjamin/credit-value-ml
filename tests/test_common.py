@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 
 from cvml.config import load_config
-from cvml.models import common, linear
+from cvml.models import common, linear, xgb
 from cvml.models.protocol import Split, assign_folds, fit_predict, protocol_a, protocol_b
 
 CONFIG = load_config()
@@ -191,13 +191,37 @@ def test_fit_splits_returns_one_row_per_split_and_scored_row() -> None:
     assert past["assignment"].null_count() == past["fold"].null_count() == past.height > 0
 
 
+def test_fit_splits_gives_the_trees_one_column_per_cut() -> None:
+    _, y, keys = _world()
+    X = np.random.default_rng(2).integers(0, 5, (keys.height, len(xgb.COLUMNS))).astype(np.float64)
+    splits = _splits(keys)[:2]
+    labels = (y[:, None] > np.quantile(y, [0.2, 0.4, 0.6, 0.8])).astype(np.float64)
+    settings = {name: low for name, (low, _, _) in xgb.SPACE.items()}
+    fit = {"unit": "ig/2010-02/trial-000", "base_seed": 1, "loss": "ordinal", "seeds": 2}
+    table = common.fit_splits("m1", X, labels, splits, settings, **fit)  # type: ignore[arg-type]
+    assert table.columns == ["row", "assignment", "fold", "seed", "p1", "p2", "p3", "p4"]
+    assert table.height == 2 * sum(s.score.size for s in splits)
+    assert table.select(pl.col("^p[1-4]$").is_between(0, 1).all()).row(0) == (True,) * 4
+    again = common.fit_splits("m1", X, labels, splits, settings, **fit)  # type: ignore[arg-type]
+    assert table.equals(again)
+    fewer = common.fit_splits(
+        "m1",
+        X[:, :3],
+        labels,
+        splits,
+        settings,
+        columns=xgb.COLUMNS[:3],
+        **fit,  # type: ignore[arg-type]
+    )
+    assert fewer.height == table.height and not fewer.equals(table)
+
+
 @pytest.mark.parametrize(
-    ("model", "more"),
-    [("l1", {"loss": "huber"}), ("l1", {"seeds": 2}), ("m1", {}), ("m2", {})],
+    ("model", "more"), [("l1", {"loss": "huber"}), ("l1", {"seeds": 2}), ("l0", {})]
 )
 def test_fit_splits_refuses_what_it_cannot_fit(model: str, more: dict[str, object]) -> None:
     X, y, keys = _world()
-    with pytest.raises(ValueError, match=r"l1 has the squared loss|only l1 so far"):
+    with pytest.raises(ValueError, match=r"l1 has the squared loss|unknown model"):
         common.fit_splits(
             model,  # type: ignore[arg-type]
             X,
