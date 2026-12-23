@@ -13,7 +13,9 @@ on a row's ``dt_s`` and ``dt_e``. A day without them stays missing.
 **Convexity** is in years squared: it needs no scaling. Checked against a
 second difference of the price of the bond's cash flows (:func:`convexity_check`)
 on 1,000 non-callable bonds of the development period: the median of estimate /
-column is 1.003 and of column / ``mod_dur`` squared 1.25.
+column is 1.004 and of column / ``mod_dur`` squared 1.25. 985 bonds agree within
+5%. Of the other 15, 14 also differ from the column in duration by more than 2%,
+so their cash flows are not the level coupon that the estimate assumes.
 
 **Holdout lock.** No function here returns a price, yield or credit spread (nor
 a duration or convexity, which follow from them) of a bond for a day after the
