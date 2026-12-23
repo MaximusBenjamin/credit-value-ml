@@ -32,6 +32,7 @@ from cvml.data.calendar import (
     raw_panel_path,
     returns_locked,
 )
+from cvml.data.manifest import check_pinned
 
 __all__ = ["COLUMNS", "build_panel", "default_derived_dir", "load_panel"]
 
@@ -91,7 +92,9 @@ def build_panel(path: Path | None = None, config: Config | None = None) -> pl.Da
     and on a signal date that is not before the end price.
     """
     config = config or load_config()
-    path = path or raw_panel_path()
+    if path is None:
+        path = raw_panel_path()
+        check_pinned(path)
     raw_rows = pl.scan_parquet(path).select(pl.len()).collect().item()
     table = _read_columns(path, COLUMNS).with_columns(month=month_index("date"))
     account("read raw panel", raw_rows, table.height)
@@ -144,12 +147,15 @@ def load_panel(
     settings, whether the holdout is open, and the raw file's content.
     """
     config = config or load_config()
-    path = path or raw_panel_path()
     commit = commit or os.environ.get("CVML_COMMIT")
     if not commit:
         raise ValueError("pass commit or set CVML_COMMIT: a derived table records its code")
-    with path.open("rb") as handle:
-        input_hash = hashlib.file_digest(handle, "sha256").hexdigest()
+    if path is None:
+        path = raw_panel_path()
+        input_hash = check_pinned(path)
+    else:
+        with path.open("rb") as handle:
+            input_hash = hashlib.file_digest(handle, "sha256").hexdigest()
     settings = repr((config, holdout_opened()))
     key = Key(commit, hashlib.sha256(settings.encode()).hexdigest(), input_hash)
     name = hashlib.sha256(f"{key.commit}|{key.settings_hash}|{key.input_hash}".encode())

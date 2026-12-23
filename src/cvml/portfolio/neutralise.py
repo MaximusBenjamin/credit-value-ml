@@ -3,6 +3,10 @@
 Groups are cut by rank. Equal values are ordered by a seeded hash of the CUSIP,
 never by the order of the rows, so the same table in any order gives the same
 groups. The quintile classifier uses the same tie rule.
+
+Taking off a group's mean rounds, and differently in each group: two bonds whose
+neutral signals are equal can differ in the last digits. Such a difference does
+not order them (:data:`TIE_TOLERANCE`).
 """
 
 import hashlib
@@ -10,7 +14,12 @@ from collections.abc import Sequence
 
 import polars as pl
 
-__all__ = ["demean", "equal_groups", "neutralise", "with_tie_key"]
+__all__ = ["TIE_TOLERANCE", "demean", "equal_groups", "neutralise", "with_tie_key"]
+
+# Neighbours in the order of a neutral signal are equal when they differ by no
+# more than this share of the largest absolute signal of their month and universe:
+# far above rounding (about 2 ** -52 of it), far below a real difference.
+TIE_TOLERANCE = 2.0**-40
 
 
 def with_tie_key(table: pl.DataFrame, seed: int) -> pl.DataFrame:
@@ -34,13 +43,24 @@ def equal_groups(
     Adds ``name``, 1 for the lowest values up to ``groups``. ``table`` needs the
     ``tie`` column of :func:`with_tie_key`; ``value`` may hold no missing value.
     Returns the rows sorted by ``by``, ``value`` and ``tie``.
+
+    A column ``<value>_scale`` says that ``value`` was computed and carries
+    rounding: neighbours in its order that differ by at most
+    :data:`TIE_TOLERANCE` times the scale count as equal, and follow ``tie``.
     """
     if table[value].null_count():
         raise ValueError(f"cannot rank a missing {value}")
+    order = value
+    scale = f"{value}_scale"
+    if scale in table.columns:
+        order = "_run"
+        apart = pl.col(value).diff() > TIE_TOLERANCE * pl.col(scale)
+        table = table.sort(*by, value).with_columns(_run=apart.fill_null(False).cum_sum().over(by))
     rank = pl.int_range(pl.len()).over(by)
-    return table.sort(*by, value, "tie").with_columns(
+    ranked = table.sort(*by, order, "tie").with_columns(
         (rank * groups // pl.len().over(by) + 1).alias(name)
     )
+    return ranked.drop("_run", strict=False)
 
 
 def demean(value: str, by: Sequence[str]) -> pl.Expr:
@@ -57,8 +77,13 @@ def neutralise(table: pl.DataFrame, groups: int) -> pl.DataFrame:
     """The signal minus its mean within month x universe x DTS group.
 
     ``table`` holds the bonds that are ranked, with ``month``, ``hy``, ``dts``,
-    ``signal`` and ``tie``. Adds ``dts_group`` (cut within month x universe) and
-    ``neutral``; the mean is the plain average of the group's bonds.
+    ``signal`` and ``tie``. Adds ``dts_group`` (cut within month x universe),
+    ``neutral`` (the mean is the plain average of the group's bonds) and
+    ``neutral_scale``, the largest absolute signal of the month and universe, by
+    which :func:`equal_groups` knows rounding from a difference.
     """
     grouped = equal_groups(table, ("month", "hy"), "dts", groups, "dts_group")
-    return grouped.with_columns(neutral=demean("signal", ("month", "hy", "dts_group")))
+    return grouped.with_columns(
+        neutral=demean("signal", ("month", "hy", "dts_group")),
+        neutral_scale=pl.col("signal").abs().max().over("month", "hy"),
+    )

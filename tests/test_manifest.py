@@ -2,19 +2,26 @@
 
 import hashlib
 import io
+import os
 import stat
 import tempfile
 import urllib.error
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.request import Request
 
+import polars as pl
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from cvml.data import manifest
-from cvml.data.manifest import ManifestError, RawFile, fetch, load_manifest, verify
+from cvml.data import calendar, daily, equity, manifest, panel
+from cvml.data.manifest import ManifestError, RawFile, check_pinned, fetch, load_manifest, verify
+from cvml.evaluate import reconcile
+from cvml.synthetic import SyntheticSettings, generate
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
@@ -268,3 +275,160 @@ def test_command_line_reports_the_failed_file(
 ) -> None:
     assert manifest.main(["verify", "--dir", str(tmp_path)]) == 1
     assert "main_panel_2026.parquet: is missing" in capsys.readouterr().err
+
+
+# The check on read: no reader takes a raw file that is not the pinned one.
+
+PANEL = "main_panel_2026.parquet"
+STOCK = "Predictors.parquet"
+DAILY = "stage1_daily_panel_2026.parquet"
+FACTORS = "single_sort_extended_2026.parquet"
+
+
+def _factors() -> pl.DataFrame:
+    """Invented published factor returns: one month of one series."""
+    return pl.DataFrame(
+        {
+            "date": [datetime(2010, 1, 31)],
+            "factor": ["cs"],
+            "return_type": ["exc"],
+            "rating_type": ["all"],
+            "leg": ["ls"],
+            "weighting": ["vw"],
+            "num_portfolios": [10],
+            "return": [0.001],
+        }
+    )
+
+
+@pytest.fixture
+def raw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    """A raw folder of invented files, and a manifest that pins exactly these."""
+    monkeypatch.setattr(calendar, "HOLDOUT_RECORD", tmp_path / "HOLDOUT_OPENED.json")
+    world = generate(SyntheticSettings(n_issuers=12, n_months=6), seed=3)
+    tables = {PANEL: world.panel, STOCK: world.stock, DAILY: world.daily, FACTORS: _factors()}
+    pinned = load_manifest()
+    paths = {}
+    for name, table in tables.items():
+        paths[name] = tmp_path / "data" / "raw" / pinned[name].path
+        paths[name].parent.mkdir(parents=True, exist_ok=True)
+        table.write_parquet(paths[name])
+        content = paths[name].read_bytes()
+        pinned[name] = replace(
+            pinned[name], size=len(content), sha256=hashlib.sha256(content).hexdigest()
+        )
+    monkeypatch.setenv("CVML_ROOT", str(tmp_path))
+    for module in (manifest, calendar, daily, equity, reconcile):
+        monkeypatch.setattr(module, "load_manifest", lambda: pinned)
+    return paths
+
+
+def _bonds(raw: dict[str, Path]) -> pl.DataFrame:
+    # A path handed in is not compared, so this builds whatever the file holds.
+    return panel.build_panel(raw[PANEL])
+
+
+# Every function that takes a raw file from the raw folder, with the file it takes.
+READERS: dict[str, tuple[str, Callable[[pl.DataFrame, Path], object]]] = {
+    "build_panel": (PANEL, lambda bonds, out: panel.build_panel()),
+    "load_panel": (PANEL, lambda bonds, out: panel.load_panel(derived=out, commit="c")),
+    "published_signal_returns": (
+        PANEL,
+        lambda bonds, out: calendar.published_signal_returns("cs"),
+    ),
+    "load_stock": (STOCK, lambda bonds, out: equity.load_stock()),
+    "period_spreads": (DAILY, lambda bonds, out: daily.period_spreads(bonds)),
+    "spread_coverage": (DAILY, lambda bonds, out: daily.spread_coverage(bonds)),
+    "dealer_spread_by_year": (DAILY, lambda bonds, out: daily.dealer_spread_by_year()),
+    "convexity_check": (DAILY, lambda bonds, out: daily.convexity_check(bonds, bonds=3)),
+    "load_published": (FACTORS, lambda bonds, out: reconcile.load_published()),
+}
+
+
+def _change_one_byte(path: Path) -> None:
+    content = bytearray(path.read_bytes())
+    content[len(content) // 2] ^= 1
+    before = path.stat().st_mtime_ns
+    path.write_bytes(bytes(content))
+    # A file system's clock can be too coarse to tell two writes apart.
+    os.utime(path, ns=(before + 1_000_000, before + 1_000_000))
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_C02_a_reader_refuses_a_file_that_is_not_the_pinned_one(
+    raw: dict[str, Path], tmp_path: Path, name: str
+) -> None:
+    file, read = READERS[name]
+    bonds = _bonds(raw)
+    read(bonds, tmp_path / "derived")
+    _change_one_byte(raw[file])
+    with pytest.raises(ManifestError, match=rf"{file}: has SHA-256"):
+        read(bonds, tmp_path / "derived")
+    raw[file].unlink()
+    with pytest.raises(ManifestError, match=rf"{file}: is missing"):
+        read(bonds, tmp_path / "derived")
+
+
+def test_C02_a_path_handed_in_is_not_compared(raw: dict[str, Path], tmp_path: Path) -> None:
+    other = generate(SyntheticSettings(n_issuers=5, n_months=4), seed=9)
+    path = tmp_path / PANEL
+    other.panel.write_parquet(path)
+    assert panel.build_panel(path).height == other.panel.height
+    loaded = panel.load_panel(path, tmp_path / "derived", commit="c")
+    assert loaded.height == other.panel.height
+
+
+@pytest.fixture
+def comparisons(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the files whose content is compared, as it happens."""
+    seen: list[str] = []
+    compare = manifest._content_problem
+
+    def counted(file: RawFile, path: Path) -> str | None:
+        seen.append(file.name)
+        return compare(file, path)
+
+    monkeypatch.setattr(manifest, "_content_problem", counted)
+    return seen
+
+
+def test_C02_a_file_is_compared_once_and_again_when_it_changes(
+    raw: dict[str, Path], comparisons: list[str]
+) -> None:
+    expected = hashlib.sha256(raw[STOCK].read_bytes()).hexdigest()
+    assert check_pinned(raw[STOCK]) == expected
+    assert check_pinned(raw[STOCK]) == expected
+    equity.load_stock()
+    assert comparisons == [STOCK]
+    # Another change time with the same content: compared again, and passes.
+    os.utime(raw[STOCK], ns=(1, 1))
+    assert check_pinned(raw[STOCK]) == expected
+    assert comparisons == [STOCK] * 2
+    # Another size.
+    raw[STOCK].write_bytes(raw[STOCK].read_bytes() + b"x")
+    with pytest.raises(ManifestError, match=rf"{STOCK}: has \d+ bytes"):
+        check_pinned(raw[STOCK])
+    # A failure is not remembered as a pass.
+    with pytest.raises(ManifestError):
+        check_pinned(raw[STOCK])
+
+
+def test_C02_load_panel_reads_the_file_for_its_hash_once(
+    raw: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    digest = hashlib.file_digest
+
+    def counted(handle: Any, name: str) -> Any:
+        calls.append(Path(handle.name).name)
+        return digest(handle, name)
+
+    monkeypatch.setattr(panel.hashlib, "file_digest", counted)
+    panel.load_panel(derived=tmp_path / "derived", commit="c")
+    assert calls.count(PANEL) == 1
+
+
+def test_C02_a_file_the_manifest_does_not_list_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "other.parquet").write_bytes(b"x")
+    with pytest.raises(ManifestError, match="not in the manifest"):
+        check_pinned(tmp_path / "other.parquet")

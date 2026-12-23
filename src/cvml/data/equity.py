@@ -20,7 +20,7 @@ import polars as pl
 
 from cvml.config import Config, load_config
 from cvml.data.calendar import account, month_index
-from cvml.data.manifest import default_dir, load_manifest
+from cvml.data.manifest import check_pinned, default_dir, load_manifest
 from cvml.data.panel import load_panel
 
 __all__ = [
@@ -77,7 +77,9 @@ def load_stock(path: Path | None = None, config: Config | None = None) -> pl.Dat
     because yearly accounts are carried forward. Raises on a repeated stock-month.
     """
     config = config or load_config()
-    path = path or stock_path()
+    if path is None:
+        path = stock_path()
+        check_pinned(path)
     rows = pl.scan_parquet(path)
     raw_rows = rows.select(pl.len()).collect().item()
     month = (pl.col("yyyymm") // 100 * 12 + pl.col("yyyymm") % 100).cast(pl.Int64)

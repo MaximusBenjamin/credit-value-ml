@@ -247,6 +247,8 @@ def test_C20_run_script_writes_only_aggregates(
     table, path = files
     monkeypatch.setattr(daily, "load_panel", lambda: table)
     monkeypatch.setattr(daily, "raw_daily_path", lambda: path)
+    # The invented file is not the pinned one; test_manifest covers the check.
+    monkeypatch.setattr(daily, "check_pinned", lambda _: "")
     monkeypatch.setenv("CVML_OUT", str(tmp_path))
     daily.main()
     written = pl.read_csv(tmp_path / "results" / "cost_summary.csv")

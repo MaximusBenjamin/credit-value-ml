@@ -39,7 +39,7 @@ import polars as pl
 
 from cvml.config import Config, load_config
 from cvml.data.calendar import account, month_index, returns_locked
-from cvml.data.manifest import default_dir, load_manifest
+from cvml.data.manifest import check_pinned, default_dir, load_manifest
 from cvml.data.panel import load_panel
 
 __all__ = [
@@ -201,7 +201,7 @@ def dealer_spread_by_year(path: Path | None = None) -> pl.DataFrame:
     """
     bid, ask = (pl.col(name).cast(pl.Float64).fill_nan(None) for name in ("prc_bid", "prc_ask"))
     return (
-        pl.scan_parquet(path or raw_daily_path())
+        pl.scan_parquet(_daily_file(path))
         .select(
             year=pl.col("trd_exctn_dt").dt.year(),
             spread=pl.when((bid + ask) > 0).then((ask - bid) / ((ask + bid) / 2)),
@@ -373,6 +373,14 @@ def main() -> None:
     print(f"peak memory: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.2f} GB")
 
 
+def _daily_file(path: Path | None) -> Path:
+    """``path``, or without one the daily panel of the raw folder, checked first."""
+    if path is None:
+        path = raw_daily_path()
+        check_pinned(path)
+    return path
+
+
 def _ends_of(panel: pl.DataFrame) -> pl.DataFrame:
     """Each row's identity and the days of its two prices."""
     keys = panel.select("cusip", "date", "month", *(pl.col(f"dt_{end}").cast(pl.Date)
@@ -392,7 +400,7 @@ def _read_days(path: Path | None, wanted: pl.DataFrame, columns: Sequence[str]) 
     Knows nothing of the holdout lock: every caller decides what may leave.
     """
     found = (
-        pl.scan_parquet(path or raw_daily_path())
+        pl.scan_parquet(_daily_file(path))
         .select(*columns, cusip=pl.col("cusip_id"), day=pl.col("trd_exctn_dt").cast(pl.Date))
         .join(wanted.lazy(), on=["cusip", "day"], how="semi")
         .collect(engine="streaming")

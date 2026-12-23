@@ -34,7 +34,7 @@ from cvml.data.calendar import (
     published_signal_returns,
     returns_locked,
 )
-from cvml.data.manifest import default_dir, load_manifest
+from cvml.data.manifest import check_pinned, default_dir, load_manifest
 
 __all__ = [
     "CORRECT",
@@ -88,7 +88,9 @@ def load_published(path: Path | None = None) -> pl.DataFrame:
 
 def _published_factors(path: Path | None = None) -> pl.DataFrame:
     """The table of :func:`load_published` with every month. Knows nothing of the lock."""
-    path = path or default_dir() / load_manifest()[_FACTOR_FILE].path
+    if path is None:
+        path = default_dir() / load_manifest()[_FACTOR_FILE].path
+        check_pinned(path)
     table = (
         pl.scan_parquet(path)
         .filter(

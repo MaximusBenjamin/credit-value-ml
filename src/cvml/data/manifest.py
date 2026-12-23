@@ -1,6 +1,8 @@
 """The pinned raw files: check them, download the missing ones, make them read-only.
 
-``config/raw_files.toml`` lists every raw file of the study. Run as::
+``config/raw_files.toml`` lists every raw file of the study. A reader that takes a
+file from the raw data folder calls :func:`check_pinned` first, so a file that is
+not the pinned one is never read. To check all of them, or to download, run as::
 
     python -m cvml.data.manifest verify   # check only, change nothing
     python -m cvml.data.manifest fetch    # download what is missing, check, write-protect
@@ -32,6 +34,8 @@ _PINNED = re.compile(r"/resolve/[0-9a-f]{40}/")
 _CHUNK = 1 << 20
 _WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
 _TIMEOUT_SECONDS = 60
+# The files that passed check_pinned in this process, each with its state then.
+_passed: set[tuple[object, ...]] = set()
 
 
 class ManifestError(ValueError):
@@ -112,6 +116,29 @@ def verify(files: Iterable[RawFile], directory: Path) -> None:
         if problem is not None:
             problems.append(f"{file.name}: {problem}")
     _raise_if(problems, directory)
+
+
+def check_pinned(path: Path) -> str:
+    """Raise unless ``path`` is the pinned file of its name; return its SHA-256.
+
+    Size and content are compared with the manifest once per process, and again
+    when the file has been replaced or its size or change time differs. Whether it
+    is read-only is left to :func:`verify`.
+    """
+    file = load_manifest().get(path.name)
+    if file is None:
+        raise ManifestError(f"{path.name}: not in the manifest")
+    try:
+        now = path.stat()
+    except FileNotFoundError:
+        raise ManifestError(f"{file.name}: is missing from {path.parent}") from None
+    state = (path, file, now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns)
+    if state not in _passed:
+        problem = _content_problem(file, path)
+        if problem is not None:
+            raise ManifestError(f"{file.name}: {problem}")
+        _passed.add(state)
+    return file.sha256
 
 
 def fetch(files: Iterable[RawFile], directory: Path) -> list[RawFile]:

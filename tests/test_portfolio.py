@@ -2,6 +2,7 @@ import json
 import logging
 from dataclasses import replace
 from datetime import datetime
+from fractions import Fraction
 from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -579,6 +580,64 @@ def test_C33_scale_and_a_monthly_constant_change_nothing() -> None:
         signal.with_columns(signal=pl.col("signal") + (pl.col("month") % 7).cast(float) / 3),
     ):
         assert_frame_equal(sorts.backtest(_book(), changed).weights, base.weights)
+
+
+@settings(max_examples=60, deadline=None)
+@given(seed=st.integers(0, 2**32 - 1), decimals=st.sampled_from([1, 2]))
+def test_C33_equal_neutral_signals_follow_the_tie_rule_across_dts_groups(
+    seed: int, decimals: int
+) -> None:
+    """Against exact arithmetic: signals with few decimals tie often, also between
+    bonds of different DTS groups, whose means are rounded differently."""
+    rng = np.random.default_rng(seed)
+    rows = int(rng.integers(20, 300))
+    steps = rng.integers(-30, 31, rows)
+    table = with_tie_key(
+        pl.DataFrame(
+            {
+                "cusip": [f"B{k:04d}" for k in range(rows)],
+                "month": rng.integers(0, 3, rows),
+                "hy": rng.random(rows) < 0.3,
+                "dts": rng.random(rows),
+                "signal": steps / 10**decimals,
+                "step": steps,
+            }
+        ),
+        CONFIG.base_seed,
+    )
+    neutral = neutralise(table, 5)
+    got = equal_groups(neutral, ("month", "hy"), "neutral", 5, "quintile")
+
+    exact: dict[tuple[int, bool, int], list[Fraction]] = {}
+    for row in neutral.iter_rows(named=True):
+        key = (row["month"], row["hy"], row["dts_group"])
+        exact.setdefault(key, []).append(Fraction(row["step"], 10**decimals))
+    order: dict[tuple[int, bool], list[tuple[Fraction, str, str]]] = {}
+    for row in neutral.iter_rows(named=True):
+        values = exact[(row["month"], row["hy"], row["dts_group"])]
+        value = Fraction(row["step"], 10**decimals) - sum(values, Fraction()) / len(values)
+        order.setdefault((row["month"], row["hy"]), []).append((value, row["tie"], row["cusip"]))
+    expected = {
+        (month, cusip): rank * 5 // len(bonds) + 1
+        for (month, _), bonds in order.items()
+        for rank, (_, _, cusip) in enumerate(sorted(bonds))
+    }
+    assert {(r["month"], r["cusip"]): r["quintile"] for r in got.iter_rows(named=True)} == expected
+    assert "_run" not in got.columns
+
+
+def test_C33_a_signal_with_one_decimal_is_not_reordered_by_rounding() -> None:
+    signal = _value_signal(_world()).with_columns(pl.col("signal").round(1))
+    base = sorts.backtest(_book(), signal)
+    for changed in (
+        pl.col("signal") * 10,
+        pl.col("signal") * 1e-7,
+        pl.col("signal") + 0.7,
+        pl.col("signal") + 1000,
+        pl.col("signal") + (pl.col("month") % 7).cast(float) / 3,
+    ):
+        other = sorts.backtest(_book(), signal.with_columns(signal=changed))
+        assert_frame_equal(other.weights, base.weights)
 
 
 def test_C20_locked_values_change_nothing_and_no_portfolio_reaches_the_holdout() -> None:

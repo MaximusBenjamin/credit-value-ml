@@ -22,7 +22,7 @@ import polars as pl
 
 from cvml.config import DEFAULT_PATH as SETTINGS_PATH
 from cvml.config import Config, Month, load_config
-from cvml.data.manifest import default_dir, load_manifest
+from cvml.data.manifest import check_pinned, default_dir, load_manifest
 
 __all__ = [
     "END_OF_SAMPLE",
@@ -213,7 +213,10 @@ def published_signal_returns(
         )
     returns = ("ret_vw", "tret", "rfret")
     sizes = ("sze", "mcap_e")
-    panel = _read_columns(path or raw_panel_path(), ["cusip", "date", *sizes, *names, *returns])
+    if path is None:
+        path = raw_panel_path()
+        check_pinned(path)
+    panel = _read_columns(path, ["cusip", "date", *sizes, *names, *returns])
     joined = _join_next(panel, returns, keep=(*sizes, *names))
     result = joined.select(*_KEYS, *sizes, *names, "status", *(f"next_{name}" for name in returns))
     _log_statuses("published_signal_returns", result)
