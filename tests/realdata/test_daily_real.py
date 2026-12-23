@@ -57,7 +57,42 @@ def test_C19_real_spread_found_at_both_ends(table: pl.DataFrame) -> None:
     rows, start, end, both = total.row(0)
     print(f"\n{rows} rows: start {start / rows:.4f}, end {end / rows:.4f}, both {both / rows:.4f}")
     assert rows == table.height
-    assert 0.95 <= both / rows <= 0.98
+    assert both / rows >= 0.999
+
+    # Every wanted bond-day is in the daily file. Keys only, so all years.
+    wanted = pl.concat(
+        table.select("cusip", day=pl.col(f"dt_{end}").dt.date()) for end in "se"
+    ).unique()
+    found = (
+        pl.scan_parquet(daily.raw_daily_path())
+        .select(cusip="cusip_id", day=pl.col("trd_exctn_dt").dt.date())
+        .join(wanted.lazy(), on=["cusip", "day"], how="semi")
+        .unique()
+        .collect(engine="streaming")
+    )
+    print(f"wanted bond-days {wanted.height}, found {found.height}")
+    assert found.height == wanted.height
+
+
+def test_C19_real_daily_price_on_dt_e_gives_the_market_value(table: pl.DataFrame) -> None:
+    rows = table.select("cusip", "fce_val", "mcap_e", day=pl.col("dt_e").dt.date()).filter(
+        pl.col("day") <= LAST_OPEN_DAY
+    )
+    prices = (
+        pl.scan_parquet(daily.raw_daily_path())
+        .select(cusip="cusip_id", day=pl.col("trd_exctn_dt").dt.date(), price="prfull")
+        .filter(pl.col("day") <= LAST_OPEN_DAY)
+        .join(rows.lazy().select("cusip", "day"), on=["cusip", "day"], how="semi")
+        .collect(engine="streaming")
+    )
+    joined = rows.join(prices, on=["cusip", "day"], how="left", validate="m:1")
+    # fce_val is in thousand dollars, prfull per 100 of face, mcap_e in million dollars.
+    value = pl.col("fce_val") * pl.col("price").cast(pl.Float64) / 100_000
+    close = (value / pl.col("mcap_e") - 1).abs() <= 0.001
+    share = joined.select(close.fill_null(False).mean()).item()
+    print(f"\n{joined.height} development rows, within 0.1% of mcap_e: {share:.6f}")
+    assert joined.height == rows.height > 0
+    assert share >= 0.999
 
 
 def test_C20_real_no_value_of_a_locked_day(table: pl.DataFrame, check: pl.DataFrame) -> None:
@@ -71,16 +106,22 @@ def test_C20_real_no_value_of_a_locked_day(table: pl.DataFrame, check: pl.DataFr
     assert check["day"].max() <= LAST_OPEN_DAY
 
 
-def test_C52_real_convexity_is_in_years_squared(check: pl.DataFrame) -> None:
-    ratio = check["estimated_convexity"] / check["convexity"]
-    to_duration = (check["convexity"] / check["mod_dur"] ** 2).median()
-    off = check.filter((ratio - 1).abs() > 0.05)
+def test_C52_real_convexity_is_in_years_squared(table: pl.DataFrame, check: pl.DataFrame) -> None:
+    values = table.select("cusip", "mcap_e", day=pl.col("dt_e").dt.date())
+    sized = check.join(values, on=["cusip", "day"], how="left", validate="1:1")
+    ratio = sized["estimated_convexity"] / sized["convexity"]
+    to_duration = (sized["convexity"] / sized["mod_dur"] ** 2).median()
+    off = sized.filter((ratio - 1).abs() > 0.05)
+    share = off["mcap_e"].sum() / sized["mcap_e"].sum()
     print(f"\n{check.height} bonds: median estimate/column {ratio.median():.4f}")
     print(f"median convexity / mod_dur^2 {to_duration:.4f}")
-    print(f"off by more than 5%: {off.height}\n{off}")
+    with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
+        print(f"off by more than 5%: {off.height}, {share:.4%} of market value\n{off}")
+    assert sized.height == check.height and sized["mcap_e"].null_count() == 0
     assert check.height == 1000
     assert ratio.median() == pytest.approx(1.0, abs=0.01)
     assert off.height <= 0.02 * check.height
+    assert share < 0.01
     assert 1.1 <= to_duration <= 1.3
 
 

@@ -2,12 +2,11 @@
 
 One row per bond and month, with only the columns the study reads and every row
 of the raw panel: whether a row is in the universe is a flag with a reason, never
-a deletion. Returns and ``mcap_e`` of holdout months are null until the holdout
-is opened (see :mod:`cvml.data.calendar`): ``mcap_e`` is the market value at the
-end price, so from one month to the next it almost gives the price return.
-``sze``, a market value at the signal date, is not locked here; no holdout return
-may be built from it. Nothing is computed from the values and nothing is filled
-in.
+a deletion. Returns, ``mcap_e`` and ``sze`` of holdout months are null until the
+holdout is opened (see :mod:`cvml.data.calendar`): ``mcap_e`` and ``sze`` are
+market values, at the end price and at the signal date, so from one month to the
+next they almost or roughly give the price return. Nothing is computed from the
+values and nothing is filled in.
 
 Downstream code reads the table with :func:`load_panel` and gets next month's
 return from :func:`cvml.data.calendar.forward_returns`.
@@ -67,7 +66,7 @@ COLUMNS = (
 )
 
 # Null after the development period while the holdout is closed.
-_LOCKED_COLUMNS = (*RETURN_COLUMNS, "mcap_e")
+_LOCKED_COLUMNS = (*RETURN_COLUMNS, "mcap_e", "sze")
 _REPOSITORY = Path(__file__).resolve().parents[3]
 _log = logging.getLogger(__name__)
 

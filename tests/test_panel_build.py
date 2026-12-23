@@ -188,21 +188,24 @@ def test_C20_an_empty_record_opens_nothing(tmp_path: Path, closed_holdout: Path)
     assert not derived.exists()
 
 
-def test_C20_mcap_e_of_holdout_months_is_locked(tmp_path: Path, closed_holdout: Path) -> None:
+@pytest.mark.parametrize("column", ["mcap_e", "sze"])
+def test_C20_market_values_of_holdout_months_are_locked(
+    column: str, tmp_path: Path, closed_holdout: Path
+) -> None:
     raw = _raw()
-    assert raw["mcap_e"].null_count() == 0
+    assert raw[column].null_count() == 0
     table = _build(raw, tmp_path)
     late = table.filter(pl.col("month") > DEVELOPMENT_END)
-    assert late.height > 0 and late["mcap_e"].null_count() == late.height
+    assert late.height > 0 and late[column].null_count() == late.height
     december = table.filter(month=DEVELOPMENT_END)
-    assert december.height > 0 and december["mcap_e"].null_count() == 0
-    assert table.filter(pl.col("month") <= DEVELOPMENT_END)["mcap_e"].null_count() == 0
+    assert december.height > 0 and december[column].null_count() == 0
+    assert table.filter(pl.col("month") <= DEVELOPMENT_END)[column].null_count() == 0
     # It is not a return column, so next month's row does not carry it.
-    assert "mcap_e" not in calendar.RETURN_COLUMNS
-    assert "next_mcap_e" not in calendar.forward_returns(table).columns
+    assert column not in calendar.RETURN_COLUMNS
+    assert f"next_{column}" not in calendar.forward_returns(table).columns
 
     closed_holdout.write_text(_record())
-    assert _build(raw, tmp_path)["mcap_e"].null_count() == 0
+    assert _build(raw, tmp_path)[column].null_count() == 0
 
 
 def test_C20_settings_cannot_unlock_the_table(tmp_path: Path) -> None:

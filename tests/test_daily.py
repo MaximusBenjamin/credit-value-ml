@@ -1,5 +1,5 @@
-import hashlib
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from functools import cache
 from pathlib import Path
@@ -11,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
-from cvml.config import DEFAULT_PATH, Month, load_config
+from cvml.config import Month, load_config
 from cvml.data import calendar, daily, panel
 from cvml.synthetic import SyntheticSettings, generate
 
@@ -34,7 +34,7 @@ def _complete_record() -> str:
             "commit": "test",
             "opened_at": "2026-12-23T00:00:00+00:00",
             "approved_by": "test",
-            "settings_hash": hashlib.sha256(DEFAULT_PATH.read_bytes()).hexdigest(),
+            "settings_hash": calendar.settings_hash(),
         }
     )
 
@@ -218,6 +218,15 @@ def test_C20_no_value_of_a_locked_day_leaves(files) -> None:
             assert open_[name].null_count() == 0, name
     check = daily.convexity_check(table, path, bonds=10_000)
     assert check.height > 0 and check["day"].max() <= LAST_OPEN_DAY
+
+
+@pytest.mark.parametrize("name", ["period_spreads", "convexity_check"])
+def test_C20_settings_cannot_unlock_the_daily_values(files, name: str) -> None:
+    table, path = files
+    later = replace(CONFIG.periods.development, last=Month(2019, 12))
+    moved = replace(CONFIG, periods=replace(CONFIG.periods, development=later))
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        getattr(daily, name)(table, path, config=moved)
 
 
 def test_C20_every_public_function_is_covered() -> None:
