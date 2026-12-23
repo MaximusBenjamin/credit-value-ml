@@ -15,6 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
+from cvml import supervise as supervisor
 from cvml.checkpoint import DISTRUSTED, MARK, Key, load_unit, write_unit
 from cvml.supervise import (
     CRASH_LIMIT,
@@ -559,20 +560,30 @@ class PoolJob(Job):
         (home / "job.py").write_text(POOL_JOB)
         self.output = ""
 
-    def run(self) -> int:
+    def start(self) -> subprocess.Popen[bytes]:
         command = [sys.executable, str(self.home / "job.py"), str(self.home), str(len(self.units))]
-        log = self.home / "job.log"
-        with log.open("w") as handle:
-            job = subprocess.Popen(
+        with (self.home / "job.log").open("w") as handle:
+            return subprocess.Popen(
                 command, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True
             )
-            try:
-                return job.wait(timeout=TIME_LIMIT)
-            finally:
-                self.output = log.read_text()
-                if job.poll() is None:
+
+    def wait(self, job: subprocess.Popen[bytes]) -> int:
+        try:
+            return job.wait(timeout=TIME_LIMIT)
+        finally:
+            self.output = (self.home / "job.log").read_text()
+            if job.poll() is None:
+                # The workers have sessions of their own: SIGTERM makes the
+                # supervisor end them before it goes.
+                job.terminate()
+                try:
+                    job.wait(timeout=10)
+                except subprocess.TimeoutExpired:
                     os.killpg(job.pid, signal.SIGKILL)
                     job.wait()
+
+    def run(self) -> int:
+        return self.wait(self.start())
 
     def outcomes(self) -> list[tuple[str, str, str | None]]:
         return [(w["kind"], w["outcome"], w["signal"]) for w in self.record()["workers"]]
@@ -660,6 +671,247 @@ def test_C98_no_pool_child_outlives_the_aborted_worker(tmp_path: Path) -> None:
     assert job.run() == 0, job.output
     assert int((tmp_path / "stubborn").read_text()) > 0
     assert job.survivors() == []
+
+
+def test_C98_each_worker_leads_a_process_group_of_its_own(tmp_path: Path) -> None:
+    job = Job(tmp_path, units=1)
+    with (tmp_path / "worker.py").open("a") as handle:
+        handle.write("(home / 'group').write_text(f'{os.getpgrp()} {os.getpid()}')\n")
+    assert job.run() == 0
+    group, pid = (tmp_path / "group").read_text().split()
+    assert group == pid and int(group) != os.getpgrp()
+
+
+# A pool worker that is killed with SIGKILL while its pool is at work. plan.json:
+#   when: "busy" (the other children are in their task) or "idle" (they are done)
+#   stubborn: the children that stay ignore SIGTERM
+#   times: how many workers are killed this way
+# Each worker first writes down which processes of earlier workers are alive.
+KILLED_WORKER = """
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+import polars as pl
+from cvml.checkpoint import write_unit
+from cvml.supervise import pool_map, read_task
+
+
+def alive_in(groups):
+    listed = subprocess.run(
+        ["ps", "-A", "-o", "pid=,pgid=,stat=,command="], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    return [line for line in listed if line.split()[1] in groups]
+
+
+def compute(item):
+    home, index, stays, busy, stubborn = item
+    home = Path(home)
+    with (home / "children").open("a") as handle:
+        handle.write(f"{os.getpid()}\\n")
+    if stays:
+        if index == 0:
+            # Once both children are at work (or done), kill the worker.
+            while not (home / "ready").exists():
+                time.sleep(0.01)
+            if not busy:
+                time.sleep(0.5)
+            os.kill(os.getppid(), signal.SIGKILL)
+        else:
+            if stubborn:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            (home / "ready").write_text("")
+        if busy:
+            time.sleep(600)
+    return index
+
+
+if __name__ == "__main__":
+    home, task = Path(sys.argv[1]), read_task(sys.argv[-1])
+    plan = json.loads((home / "plan.json").read_text())
+    workers = home / "workers"
+    earlier = workers.read_text().split() if workers.exists() else []
+    with (home / "seen").open("a") as handle:
+        handle.write(json.dumps(alive_in(set(earlier))) + "\\n")
+    with workers.open("a") as handle:
+        handle.write(f"{os.getpid()}\\n")
+    kill = task.out == task.root and len(earlier) < plan["times"]
+    if not kill and Path("/proc/self/cgroup").exists():
+        # On the box: every process of the job while this worker runs.
+        cgroup = Path("/proc/self/cgroup").read_text().strip().split("::")[-1]
+        procs = Path("/sys/fs/cgroup" + cgroup) / "cgroup.procs"
+        if procs.exists() and ".service" in cgroup:
+            pids = ",".join(procs.read_text().split())
+            ps = ["ps", "-o", "pid=,ppid=,pgid=,rss=,stat=,command=", "-p", pids]
+            print(f"processes of {cgroup} as worker {os.getpid()} runs:", flush=True)
+            subprocess.run(ps, check=False)
+    for unit in task.units:
+        (home / "ready").unlink(missing_ok=True)
+        items = [(str(home), i, kill, plan["when"] == "busy", plan["stubborn"]) for i in range(2)]
+        values = [float(v) for v in pool_map(compute, items, processes=2)]
+        write_unit(task.out / unit.name, unit.key, {"t": pl.DataFrame({"v": values})})
+"""
+
+
+class KilledJob(PoolJob):
+    def __init__(self, home: Path, units: int = 2, **plan: object) -> None:
+        super().__init__(home, units, **plan)
+        (home / "worker.py").write_text(KILLED_WORKER)
+
+    def seen(self) -> list[list[str]]:
+        """For every worker: the processes of earlier workers alive as it started."""
+        return [json.loads(line) for line in (self.home / "seen").read_text().splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("when", "stubborn"),
+    [("idle", False), ("busy", False), ("busy", True), ("idle", True)],
+    ids=["idle", "busy", "busy-ignores-SIGTERM", "idle-ignores-SIGTERM"],
+)
+def test_C98_d_a_killed_worker_leaves_no_process_behind(
+    tmp_path: Path, when: str, stubborn: bool
+) -> None:
+    job = KilledJob(tmp_path, when=when, stubborn=stubborn, times=1)
+    assert job.run() == 0, job.output
+    assert job.outcomes() == [
+        ("compute", "crashed before complete", "SIGKILL"),
+        ("compute", "complete", None),
+    ]
+    assert job.seen() == [[], []]
+    assert "ending the processes the worker left behind" in job.output
+    # The resource tracker was not killed before it could clean up.
+    assert "Traceback" not in job.output
+    assert job.survivors() == []
+    print(job.output)
+
+
+def test_C98_d_a_worker_killed_every_time_leaves_nothing_behind(tmp_path: Path) -> None:
+    job = KilledJob(tmp_path, when="busy", stubborn=False, times=99)
+    assert job.run() == 1, job.output
+    assert job.outcomes() == [("compute", "crashed before complete", "SIGKILL")] * 3
+    assert job.seen() == [[], [], []]
+    assert job.survivors() == []
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_an_interrupted_supervisor_ends_the_whole_group(tmp_path: Path, number: int) -> None:
+    job = PoolJob(tmp_path, units=1, how="kill", deaths={"m/00": 1}, stubborn=True)
+    # The child that would die waits for a file nobody writes: the pool stays busy.
+    (tmp_path / "worker.py").write_text(
+        POOL_WORKER.replace('(home / "stubborn").exists()', '(home / "never").exists()')
+    )
+    running = job.start()
+    deadline = time.monotonic() + TIME_LIMIT
+    while not (tmp_path / "stubborn").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert (tmp_path / "stubborn").exists()
+    running.send_signal(number)
+    assert job.wait(running) != 0
+    assert job.survivors() == []
+    assert not job.computed()
+
+
+# A worker that leaves processes behind, however it ends. plan.json lists for each
+# launch how many of them ignore SIGTERM or not, and how the worker ends.
+LEAVING_WORKER = """
+import json, os, resource, signal, subprocess, sys
+from pathlib import Path
+import polars as pl
+from cvml.checkpoint import write_unit
+from cvml.supervise import read_task
+
+hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+resource.setrlimit(resource.RLIMIT_CORE, (0 if hard == 0 else 1, hard))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def ignore_term():
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+
+home, task = Path(sys.argv[1]), read_task(sys.argv[-1])
+plan = json.loads((home / "plan.json").read_text())["launches"]
+left = home / "left"
+earlier = [int(pid) for pid in left.read_text().split()] if left.exists() else []
+with (home / "seen").open("a") as handle:
+    handle.write(f"{sum(map(alive, earlier))}\\n")
+launch = (home / "seen").read_text().count("\\n") - 1
+# Only compute workers follow the plan; a trust check just computes.
+step = {"leave": [], "end": "done"}
+if task.out == task.root:
+    with (home / "computes").open("a") as handle:
+        handle.write("x")
+    number = (home / "computes").stat().st_size - 1
+    if number < len(plan):
+        step = plan[number]
+for stubborn in step["leave"]:
+    child = subprocess.Popen(["sleep", "600"], preexec_fn=ignore_term if stubborn else None)
+    with left.open("a") as handle:
+        handle.write(f"{child.pid}\\n")
+end = step["end"]
+for number, unit in enumerate(task.units):
+    if number == 1 and end in ("abort", "kill"):
+        break
+    write_unit(task.out / unit.name, unit.key, {"t": pl.DataFrame({"v": [1.0]})})
+if end == "abort":
+    os.abort()
+if end == "kill":
+    os.kill(os.getpid(), signal.SIGKILL)
+if end == "error":
+    raise RuntimeError("planned failure")
+"""
+
+
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(supervisor, "SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(supervisor, "TERM_SECONDS", 0.3)
+
+
+@pytest.mark.parametrize("end", ["done", "abort", "kill", "error"])
+def test_C98_whatever_ends_the_worker_its_processes_are_ended_first(
+    tmp_path: Path, quick: None, end: str
+) -> None:
+    job = Job(tmp_path, units=3, launches=[{"leave": [False, True], "end": end}])
+    (tmp_path / "worker.py").write_text(LEAVING_WORKER)
+    assert job.run() == 0, job.log
+    pids = [int(pid) for pid in (tmp_path / "left").read_text().split()]
+    assert len(pids) == 2 and not any(map(_alive, pids))
+    # No later worker saw one of them alive.
+    assert set((tmp_path / "seen").read_text().split()) == {"0"}
+
+
+endings = st.lists(
+    st.fixed_dictionaries(
+        {
+            "leave": st.lists(st.booleans(), max_size=3),
+            "end": st.sampled_from(["done", "abort", "kill"]),
+        }
+    ),
+    max_size=4,
+)
+
+
+@settings(deadline=None, max_examples=25)
+@given(units=st.integers(1, 5), launches=endings)
+def test_C98_no_worker_starts_beside_a_process_of_an_earlier_one(
+    units: int, launches: list
+) -> None:
+    with tempfile.TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(supervisor, "SETTLE_SECONDS", 0.05)
+        patch.setattr(supervisor, "TERM_SECONDS", 0.2)
+        home = Path(temp)
+        job = Job(home, units=units, launches=launches)
+        (home / "worker.py").write_text(LEAVING_WORKER)
+        job.run()
+        assert set((home / "seen").read_text().split()) == {"0"}
+        left = home / "left"
+        assert not left.exists() or not any(_alive(int(pid)) for pid in left.read_text().split())
 
 
 # How many times a pool child dies at each unit.

@@ -18,6 +18,12 @@ from ``task.root`` only when a unit is recomputed for the trust check. A worker
 that uses several processes does so with :func:`pool_map`, so that a crash of
 one of them is a crash of the worker.
 
+Every worker runs in its own process group. Once it has ended, for whatever
+reason, whatever is left of the group is ended before the marks are read or
+another worker starts: the idle pool processes of a killed worker would otherwise
+live on and keep their memory beside the next one. A process that leaves the
+group (with a session of its own) is not found.
+
 ===================  ============  ==============================================
 Worker ended         Marks         Supervisor
 ===================  ============  ==============================================
@@ -28,6 +34,7 @@ with another code    some missing  fails: it would fail again
 ===================  ============  ==============================================
 """
 
+import contextlib
 import json
 import multiprocessing
 import os
@@ -36,13 +43,16 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Sequence
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import polars as pl
@@ -63,6 +73,11 @@ NO_PROGRESS_LIMIT = 3
 # ... or after this many workers in one run that crashed before they were done.
 CRASH_LIMIT = 10
 TRUST_TOLERANCE = 1e-6
+# Seconds for what a worker started: to end by itself, then after SIGTERM, then
+# after SIGKILL.
+SETTLE_SECONDS = 1.0
+TERM_SECONDS = 5.0
+KILL_SECONDS = 30.0
 
 COMPLETE = "complete"
 ABORTED_AT_EXIT = "complete, aborted at exit"
@@ -309,17 +324,39 @@ class _Run:
         self.record["workers"].append(entry)
         self.save()
         self.log(f"supervise: starting a {kind} worker for {len(units)} units")
-        with subprocess.Popen([*self.command, str(task)]) as worker:
+        with (
+            _interruptible(),
+            subprocess.Popen([*self.command, str(task)], start_new_session=True) as worker,
+        ):
             try:
                 code = worker.wait()
+                self.end_group(worker.pid)
             except BaseException:
-                worker.kill()
+                # Also when this process is interrupted: the worker's session does
+                # not get the terminal's signals.
+                _signal_group(worker.pid, signal.SIGKILL)
                 raise
         task.unlink(missing_ok=True)
         entry["end"] = _now()
         entry["signal" if code < 0 else "exit_code"] = _signal_name(-code) if code < 0 else code
         self.save()
         return code, entry
+
+    def end_group(self, group: int) -> None:
+        """Leave no process of the ended worker's group alive.
+
+        SIGTERM comes first: Python's resource tracker ignores it, and removes the
+        semaphores of a killed worker once the processes that hold them are gone.
+        """
+        if _group_ends(group, SETTLE_SECONDS):
+            return
+        self.log("supervise: ending the processes the worker left behind")
+        _signal_group(group, signal.SIGTERM)
+        if _group_ends(group, TERM_SECONDS):
+            return
+        _signal_group(group, signal.SIGKILL)
+        if not _group_ends(group, KILL_SECONDS):
+            raise _Stop(f"processes of the ended worker are still alive (process group {group})")
 
     def complete(self, entry: dict[str, Any], code: int) -> None:
         entry["outcome"] = COMPLETE if code == 0 else ABORTED_AT_EXIT
@@ -388,6 +425,54 @@ def _same(a: pl.Series, b: pl.Series, absolute_tolerance: float) -> bool:
     scale = pl.DataFrame({"x": x.abs(), "y": y.abs()}).max_horizontal()
     allowed = (TRUST_TOLERANCE * scale).clip(lower_bound=absolute_tolerance)
     return bool(((x - y).abs() <= allowed).all())
+
+
+def _signal_group(group: int, number: int) -> bool:
+    """Send ``number`` to a process group, 0 to only ask; False if it is empty."""
+    try:
+        os.killpg(group, number)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS answers this for a group of processes that ended and are not yet reaped.
+        pass
+    return True
+
+
+def _group_ends(group: int, seconds: float) -> bool:
+    """Wait up to ``seconds`` for the last process of ``group`` to be gone."""
+    deadline = time.monotonic() + seconds
+    while _signal_group(group, 0):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+@contextlib.contextmanager
+def _interruptible() -> Iterator[None]:
+    """Make SIGINT, SIGTERM and SIGHUP raise at once, so that the group is ended too.
+
+    SIGTERM and SIGHUP only where they would otherwise kill this process outright,
+    and only in the main thread, the one that may set handlers. Ctrl-C already
+    raises, but polars installs a handler for it that restarts system calls: the
+    wait for the worker would not return until the worker had ended by itself.
+    """
+
+    def stop(number: int, frame: FrameType | None) -> None:
+        raise SystemExit(128 + number)
+
+    previous = []
+    if threading.current_thread() is threading.main_thread():
+        signal.siginterrupt(signal.SIGINT, True)
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) == signal.SIG_DFL:
+                previous.append((number, signal.signal(number, stop)))
+    try:
+        yield
+    finally:
+        for number, handler in previous:
+            signal.signal(number, handler)
 
 
 def _check_names(units: Sequence[Unit]) -> None:

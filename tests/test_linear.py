@@ -1,49 +1,36 @@
 """L0 and L1 on invented tables: their columns, their fits, and C43 and C46.
 
-C43 and C46 run the whole path: artificial panel, features, model, portfolio.
-The artificial world needs two adjustments for them, both said where they are
-made (:data:`PLANTED_SD`, :func:`_world` and :func:`_long_short`). C44 compares
-M1 with L1 and is not covered here: M1 is not part of this module.
+C43 and C46 run the whole path in the shared artificial world of ``worlds``.
+The planted mispricing is stronger than the world's default for L0
+(:data:`worlds.PLANTED_SD`). C44 compares M1 with L1 and is with M1's tests.
 """
 
-import dataclasses
 import logging
 from collections.abc import Callable, Iterator
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 import polars as pl
 import pytest
 import statsmodels.api as sm
+import worlds
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from scipy import stats
 
-from cvml import synthetic
 from cvml.config import load_config
-from cvml.data import calendar, equity, panel
+from cvml.data import calendar
 from cvml.features import build
 from cvml.features.registry import REGISTRY
 from cvml.models import linear
-from cvml.models.protocol import Model, fit_predict, protocol_b
-from cvml.portfolio import sorts
-from cvml.synthetic import SyntheticSettings, generate
+from cvml.models.protocol import Model
 
 CONFIG = load_config()
 NAMES = [entry.name for entry in REGISTRY]
 # Any fixed value will do: the penalty is tuned elsewhere, never on a return.
 PENALTY = 1e-3
 MODELS = ("L0", "L1")
-UNIVERSES = ("ig", "hy")
-
-# L0 sees no issuer equity or accounts, which drive fair spreads in the
-# artificial world, so they stay in its residual. At the world's default
-# mispricing (0.15) its correlation with the planted one is 0.44 in IG.
-PLANTED_SD = 0.3
 
 Floats = npt.NDArray[np.float64]
 
@@ -345,178 +332,59 @@ def test_models_refuse_rows_that_are_not_eligible(make: Callable[[], Model]) -> 
 # C43 and C46: the whole path on the artificial panel.
 
 
-class _World(NamedTuple):
-    """The signals of both models on one artificial panel, and the truth."""
-
-    signals: dict[str, pl.DataFrame]  # cusip, month, hy, signal
-    truth: pl.DataFrame  # cusip, month, mispricing, carry
-    rolldown: pl.DataFrame  # cusip, month (of the return), rolldown
-    book: sorts.Book
-
-
-def _held_still(original: Callable[..., Any]) -> Callable[..., Any]:
-    """The world's issuers with every value kept at its first month's."""
-
-    def issuers(s: SyntheticSettings, rng: np.random.Generator) -> Any:
-        walked = original(s, rng)
-        held = {}
-        for name in ("vol", "leverage", "roe"):
-            path = getattr(walked, name)
-            held[name] = np.repeat(path[:, :1], path.shape[1], axis=1)
-        return dataclasses.replace(walked, **held)
-
-    return issuers
-
-
 @cache
-def _world(seed: int, mispricing_sd: float, leak: bool = False) -> _World:
-    """Build the panel and both signals for every month after the first year.
-
-    Without mispricing, the issuers' volatility and accounts are also held still.
-    The artificial world walks them inside a band, so a value near an edge tends
-    back: a return that can be forecast and is not mispricing, which the premise
-    of C46 excludes. With ``leak``, L1 also gets next month's log spread.
-    """
-    settings_ = SyntheticSettings(n_months=48, mispricing_sd=mispricing_sd)
-    with pytest.MonkeyPatch.context() as patch:
-        if mispricing_sd == 0:
-            patch.setattr(synthetic, "_issuers", _held_still(synthetic._issuers))
-        world = generate(settings_, seed=seed)
-    with TemporaryDirectory() as folder:
-        world.panel.write_parquet(Path(folder) / "panel.parquet")
-        world.stock.write_parquet(Path(folder) / "stock.parquet")
-        bonds = panel.build_panel(Path(folder) / "panel.parquet")
-        stock = equity.load_stock(Path(folder) / "stock.parquet")
-    features = build.build_features(bonds, stock)
-
-    group = ["month", "hy", "eligible"]
-    spread = pl.col("cs").cast(pl.Float64).log()
-    y = bonds.select(y=pl.when("eligible").then(spread - spread.mean().over(group)))["y"].to_numpy()
-    eligible, high_yield = bonds["eligible"].to_numpy(), bonds["hy"].to_numpy()
-    month = bonds["month"].to_numpy()
-    months = np.unique(month)[12:].tolist()
-    x0 = linear.l0_design(features)
-    x1 = linear.l1_design(build.linear_inputs(features))
+def _signals(seed: int, mispricing_sd: float, leak: bool = False) -> dict[str, pl.DataFrame]:
+    """Both models' signals. With ``leak``, L1 also gets next month's log spread."""
+    world = worlds.world(seed, mispricing_sd)
+    x0 = linear.l0_design(world.features)
+    x1 = linear.l1_design(build.linear_inputs(world.features))
     if leak:
-        following = bonds.select("cusip", month=pl.col("month") - 1, after=spread)
-        joined = bonds.select("cusip", "month").join(
-            following, on=["cusip", "month"], how="left", validate="1:1", maintain_order="left"
-        )
-        after = joined["after"].fill_null(float(np.log(0.012))).to_numpy()
-        x1 = np.column_stack([x1, after])
+        x1 = np.column_stack([x1, worlds.next_log_spread(world)])
 
-    predicted = {name: np.full(bonds.height, np.nan) for name in MODELS}
-    for universe in (False, True):
-        rows = eligible & (high_yield == universe)
-        for t in months:
+    # L0 is fitted within the month, so it has no folds.
+    month = world.bonds["month"].to_numpy()
+    in_month = np.full(world.bonds.height, np.nan)
+    for universe in worlds.UNIVERSES:
+        rows = worlds.rows_of(world, universe)
+        for t in world.months:
             now = np.flatnonzero(rows & (month == t))
-            model = linear.L0().fit(x0[now], y[now], np.ones(now.size))
-            predicted["L0"][now] = model.predict(x0[now])
-        total, count = np.zeros(bonds.height), np.zeros(bonds.height)
-        for split in protocol_b(bonds, rows, months, CONFIG):
-            total[split.score] += fit_predict(linear.L1(PENALTY), x1, y, split)
-            count[split.score] += 1
-        scored = count > 0
-        assert set(count[scored]) == {CONFIG.protocol.fold_assignments}
-        predicted["L1"][scored] = total[scored] / count[scored]
-
-    keys = bonds.select(pl.col("cusip").cast(pl.String), "month", "hy")
-    signals = {
-        name: keys.with_columns(signal=pl.Series(y - values, nan_to_null=True)).drop_nulls("signal")
-        for name, values in predicted.items()
+            model = linear.L0().fit(x0[now], world.y[now], np.ones(now.size))
+            in_month[now] = model.predict(x0[now])
+    out_of_fold = worlds.protocol_b_predictions(world, x1, partial(linear.L1, PENALTY))
+    return {
+        "L0": worlds.signals(world, in_month),
+        "L1": worlds.signals(world, out_of_fold),
     }
-    truth = world.truth.select(
-        pl.col("cusip").cast(pl.String),
-        month=calendar.month_index("date"),
-        mispricing="mispricing",
-        carry="carry",
-    )
-    # The slope of fair log spread in log maturity, as the artificial world sets it.
-    tmat = pl.col("tmat").cast(pl.Float64)
-    change = ((tmat - 1 / 12).clip(lower_bound=1.0) / tmat) ** 0.2 - 1
-    rolldown = bonds.select(
-        pl.col("cusip").cast(pl.String),
-        month=pl.col("month") + 1,
-        rolldown=-pl.col("md_dur").cast(pl.Float64) * pl.col("cs").cast(pl.Float64) * change,
-    )
-    return _World(signals, truth, rolldown, sorts.prepare(bonds))
-
-
-def _long_short(world: _World, model: str) -> dict[str, dict[str, float]]:
-    """Mean monthly long-short return of each universe, and its parts.
-
-    ``ex_carry`` takes each bond's carry out. ``ex_rolldown`` also takes out the
-    tightening that comes from the bond getting shorter: the artificial world
-    has it (spread rises with maturity), it can be forecast, and it is neither
-    carry nor mispricing.
-    """
-    result = sorts.backtest(world.book, world.signals[model].select("cusip", "month", "signal"))
-    means = {}
-    for universe in UNIVERSES:
-        held = result.weights.filter(universe=universe)
-        for table, column in ((world.truth, "carry"), (world.rolldown, "rolldown")):
-            held = held.join(
-                table.select("cusip", "month", column), on=["cusip", "month"], how="left"
-            )
-        parts = held.group_by("month").agg(
-            (pl.col("return_weight") * pl.col(column).fill_null(0)).sum().alias(column)
-            for column in ("carry", "rolldown")
-        )
-        monthly = result.monthly.filter(universe=universe).join(parts, on="month")
-        assert monthly.height > 30
-        means[universe] = monthly.select(
-            gross=pl.col("gross").mean(),
-            ex_carry=(pl.col("gross") - pl.col("carry")).mean(),
-            ex_rolldown=(pl.col("gross") - pl.col("carry") - pl.col("rolldown")).mean(),
-        ).row(0, named=True)
-    return means
 
 
 @pytest.mark.parametrize("model", MODELS)
 def test_C43_planted_mispricing_is_found_and_earns(model: str) -> None:
-    world = _world(CONFIG.base_seed, PLANTED_SD)
-    joined = world.signals[model].join(world.truth, on=["cusip", "month"], validate="1:1")
-    correlation = dict(
-        joined.group_by("month", "hy")
-        .agg(pl.corr("signal", "mispricing"))
-        .group_by("hy")
-        .agg(pl.col("signal").mean())
-        .iter_rows()
-    )
-    returns = _long_short(world, model)
-    print(f"\n{model}: correlation IG {correlation[False]:.3f}, HY {correlation[True]:.3f}")
+    world = worlds.world(CONFIG.base_seed, worlds.PLANTED_SD)
+    signal = _signals(CONFIG.base_seed, worlds.PLANTED_SD)[model]
+    correlation = worlds.month_correlation(world, signal)
+    returns = worlds.long_short(world, signal)
+    print(f"\n{model}: correlation IG {correlation['ig']:.3f}, HY {correlation['hy']:.3f}")
     print(f"{model}: mean monthly long-short {returns}")
     assert min(correlation.values()) >= 0.5
-    for universe in UNIVERSES:
+    for universe in worlds.UNIVERSES:
         assert returns[universe]["gross"] > 0
         assert returns[universe]["ex_rolldown"] > 0
 
 
-# Independent panels: the test of a zero mean is across them.
-_NULL_SEEDS = tuple(range(100, 120))
-
-
 def _null_test(model: str, seeds: tuple[int, ...], leak: bool = False) -> dict[str, float]:
-    """Two-sided p-value of "the long-short return without carry has mean 0"."""
-    means = [_long_short(_world(seed, 0.0, leak), model) for seed in seeds]
-    result = {}
-    for universe in UNIVERSES:
-        values = np.array([m[universe]["ex_rolldown"] for m in means])
-        result[universe] = float(stats.ttest_1samp(values, 0.0).pvalue)
-        print(
-            f"\n{model} {universe}: {len(seeds)} panels, mean {values.mean():.6f}, "
-            f"p {result[universe]:.3g}; before roll-down is taken out "
-            f"{np.mean([m[universe]['ex_carry'] for m in means]):.6f}"
-        )
-    return result
+    means = [
+        worlds.long_short(worlds.world(seed, 0.0), _signals(seed, 0.0, leak)[model])
+        for seed in seeds
+    ]
+    return worlds.null_test(model, means)
 
 
 @pytest.mark.parametrize("model", MODELS)
 def test_C46_without_mispricing_there_is_no_return_but_carry(model: str) -> None:
-    for universe, p_value in _null_test(model, _NULL_SEEDS).items():
+    for universe, p_value in _null_test(model, worlds.NULL_SEEDS).items():
         assert p_value > 0.05, universe
 
 
 def test_C46_a_model_that_sees_next_months_spread_is_caught() -> None:
     """The check has teeth: a planted look-ahead does not pass it."""
-    assert min(_null_test("L1", _NULL_SEEDS[:5], leak=True).values()) < 0.01
+    assert min(_null_test("L1", worlds.NULL_SEEDS[:5], leak=True).values()) < 0.01
