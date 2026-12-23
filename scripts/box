@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Send code to the compute box, run it there, watch it and fetch the results.
+
+See docs/BOX.md. This one file is both sides: the local command sends its own
+source over SSH, and on the box it also wraps each job.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+SLICE = "cvml.slice"
+SLICE_PROPERTIES = ("MemoryMax=44G", "CPUQuota=1400%")
+# LimitCORE=1: a crashing job writes no core dump. The box would otherwise save one,
+# gigabytes for a GPU job, outside the project folder.
+JOB_PROPERTIES = ("Nice=10", "MemorySwapMax=0", "LimitCORE=1")
+MEMORY_MAX = "16G"
+HEAVY_MEMORY_MAX = "40G"
+MIN_FREE_GB = 28
+GPU_FRACTION = "0.8"
+THREADS_ALONE = 14
+THREADS_SHARED = 4
+FETCH_LIMIT_BYTES = 1_000_000
+NVIDIA_SMI = "/usr/lib/wsl/lib/nvidia-smi"
+TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+ENV_FILES = ("pyproject.toml", "uv.lock", "README.md")
+RUNNING = ("active", "activating", "deactivating", "reloading")
+BOOTSTRAP = "import sys;_BOX_SOURCE=sys.argv.pop(1);exec(compile(_BOX_SOURCE,'box','exec'))"
+
+
+class BoxError(Exception):
+    """A refusal or failure with a message for the user."""
+
+
+def own_source() -> str:
+    sent = globals().get("_BOX_SOURCE")
+    return sent if sent is not None else Path(__file__).read_text()
+
+
+# ---------------------------------------------------------------------------
+# On the box
+
+
+def box_root() -> Path:
+    return Path.home() / "projects" / "credit-value-ml"
+
+
+def cache_env(root: Path) -> dict[str, str]:
+    """Keep every cache inside the project folder."""
+    cache = root / "cache"
+    return {
+        "UV_CACHE_DIR": str(root / "uvcache"),
+        "UV_PYTHON": "3.12",
+        "UV_PYTHON_DOWNLOADS": "never",
+        "UV_PYTHON_PREFERENCE": "only-system",
+        "UV_PYTHON_INSTALL_DIR": str(cache / "python"),
+        "XDG_CACHE_HOME": str(cache),
+        "XDG_DATA_HOME": str(cache / "data"),
+        "CUDA_CACHE_PATH": str(cache / "cuda"),
+        "MPLCONFIGDIR": str(cache / "matplotlib"),
+        "HF_HOME": str(cache / "huggingface"),
+        "TORCH_HOME": str(cache / "torch"),
+        # Compiled GPU kernels, which otherwise go to the home folder.
+        "TRITON_HOME": str(cache / "triton"),
+    }
+
+
+def lock_hash(lock: bytes) -> str:
+    return hashlib.sha256(lock).hexdigest()[:16]
+
+
+def stamp() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S %z")
+
+
+def say(message: str) -> None:
+    print(f"box: {message}", flush=True)
+
+
+def systemctl(*args: str) -> str:
+    done = subprocess.run(
+        ["systemctl", "--user", *args], check=True, capture_output=True, text=True
+    )
+    return done.stdout
+
+
+def unit_state(unit: str) -> str:
+    done = subprocess.run(
+        ["systemctl", "--user", "is-active", f"{unit}.service"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def receive_tar(payload: dict, into: Path) -> None:
+    """Unpack the tar on stdin, only if every byte of it arrived."""
+    data = sys.stdin.buffer.read()
+    if len(data) != payload["size"] or hashlib.sha256(data).hexdigest() != payload["sha256"]:
+        raise BoxError("the transfer was cut short; nothing was written")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        archive.extractall(into, filter="data")
+
+
+def remote_sync(payload: dict) -> None:
+    commit = payload["commit"]
+    parent = box_root() / "work" / payload["task"]
+    parent.mkdir(parents=True, exist_ok=True)
+    target = parent / commit[:12]
+    if target.exists():
+        sys.stdin.buffer.read()
+        say(f"already there: {target}")
+        return
+    # Written beside the target and renamed, so a half-copied folder is never used.
+    partial = Path(tempfile.mkdtemp(prefix=".sync-", dir=parent))
+    try:
+        receive_tar(payload, partial)
+        (partial / ".commit").write_text(commit + "\n")
+        try:
+            partial.rename(target)
+        except OSError:
+            if not target.exists():
+                raise
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    say(f"synced {commit[:12]} to {target}")
+
+
+@contextlib.contextmanager
+def held(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def remote_env(payload: dict) -> None:
+    root = box_root()
+    target = root / "envs" / payload["hash"]
+    ready = target / ".ready"
+    with held(root / "locks" / "env.lock"):
+        if ready.exists():
+            sys.stdin.buffer.read()
+            say(f"environment ready: {target}")
+            return
+        (root / "envs").mkdir(parents=True, exist_ok=True)
+        source = Path(tempfile.mkdtemp(prefix=".src-", dir=root / "envs"))
+        try:
+            receive_tar(payload, source)
+            # Without .ready no job uses it, so a half-built one can be removed.
+            shutil.rmtree(target, ignore_errors=True)
+            os.nice(10)
+            uv = Path.home() / ".local" / "bin" / "uv"
+            env = {**os.environ, **cache_env(root), "UV_PROJECT_ENVIRONMENT": str(target)}
+            # The project itself is left out: each job imports it from its own
+            # commit folder, so one environment serves every commit.
+            command = [str(uv), "sync", "--locked", "--extra", "gpu", "--no-install-project"]
+            if subprocess.run(command, cwd=source, env=env, check=False).returncode != 0:
+                raise BoxError("uv sync failed; the environment is not ready")
+            ready.touch()
+        finally:
+            shutil.rmtree(source, ignore_errors=True)
+    say(f"environment built: {target}")
+
+
+def remote_run(payload: dict) -> None:
+    root = box_root()
+    task, commit = payload["task"], payload["commit"]
+    short = commit[:12]
+    work = root / "work" / task / short
+    if not work.is_dir():
+        raise BoxError(f"commit {short} is not on the box; run: scripts/box sync {task}")
+    env = root / "envs" / lock_hash((work / "uv.lock").read_bytes())
+    if not (env / ".ready").exists():
+        raise BoxError("no environment for this uv.lock; run: scripts/box env")
+
+    # The floor can be raised (to test the refusal) but never lowered.
+    floor = max(MIN_FREE_GB, payload["min_free_gb"])
+    free = shutil.disk_usage(root).free / 1024**3
+    if free < floor:
+        raise BoxError(f"not starting: {free:.1f} GB free, {floor} GB required")
+
+    out = root / "out" / task / short
+    out.mkdir(parents=True, exist_ok=True)
+    (root / "locks").mkdir(exist_ok=True)
+    number = 0
+    while True:
+        number += 1
+        unit = f"cvml-{task}-{short}-{number}"
+        log = out / f"{unit}.log"
+        try:
+            log.touch(exist_ok=False)
+            break
+        except FileExistsError:
+            continue
+
+    memory = HEAVY_MEMORY_MAX if payload["heavy"] else MEMORY_MAX
+    spec_path = out / f"{unit}.json"
+    runner = out / f"{unit}.py"
+    runner.write_text(own_source())
+    spec = {
+        **payload,
+        "unit": unit,
+        "root": str(root),
+        "work": str(work),
+        "out": str(out),
+        "env": str(env),
+        "memory": memory,
+        "tmp": str(root / "tmp" / hashlib.sha256(unit.encode()).hexdigest()[:10]),
+        "submitted_ns": time.time_ns(),
+    }
+    spec_path.write_text(json.dumps(spec, indent=1))
+
+    systemctl("set-property", "--runtime", SLICE, *SLICE_PROPERTIES)
+    properties = [
+        *JOB_PROPERTIES,
+        f"MemoryMax={memory}",
+        f"WorkingDirectory={work}",
+        f"StandardOutput=append:{log}",
+        f"StandardError=append:{log}",
+        f"ExecStopPost={sys.executable} {runner} __end__ {spec_path}",
+    ]
+    command = ["systemd-run", "--user", "--collect", f"--slice={SLICE}", "--unit", unit]
+    for item in properties:
+        command += ["-p", item]
+    command += ["--", sys.executable, str(runner), "__job__", str(spec_path)]
+    done = subprocess.run(command, check=False, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise BoxError(f"systemd-run failed: {done.stderr.strip()}")
+    say(f"started {unit}")
+    say(f"log {log}")
+
+
+def job(spec_path: str) -> None:
+    """Inside the unit: take the locks, set the environment, become the command."""
+    spec = json.loads(Path(spec_path).read_text())
+    root, unit = Path(spec["root"]), spec["unit"]
+    say(f"start {stamp()} unit={unit} commit={spec['commit']} MemoryMax={spec['memory']}")
+    say(f"command {shlex.join(spec['command'])}")
+
+    # Always heavy before gpu, so two jobs cannot wait for each other.
+    for wanted, name in ((spec["heavy"], "heavy.lock"), (spec["gpu"], "gpu.lock")):
+        if not wanted:
+            continue
+        lock = os.open(root / "locks" / name, os.O_RDWR | os.O_CREAT, 0o664)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say(f"waiting for {name}")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        say(f"holds {name} {stamp()}")
+        # Stays open in the command, so the lock lasts as long as the job.
+        os.set_inheritable(lock, True)
+
+    listing = systemctl(
+        "list-units",
+        "cvml-*.service",
+        "--state=active,activating",
+        "--no-legend",
+        "--plain",
+        "--no-pager",
+    )
+    others = [line.split()[0] for line in listing.splitlines() if line.strip()]
+    shared = any(name != f"{unit}.service" for name in others)
+    threads = THREADS_SHARED if shared else THREADS_ALONE
+
+    env_dir, work, tmp = Path(spec["env"]), Path(spec["work"]), Path(spec["tmp"])
+    tmp.mkdir(parents=True, exist_ok=True)
+    path = [str(env_dir / "bin"), str(Path.home() / ".local" / "bin"), str(Path(NVIDIA_SMI).parent)]
+    env = {
+        **os.environ,
+        **cache_env(root),
+        "PATH": os.pathsep.join([*path, os.environ.get("PATH", "/usr/bin:/bin")]),
+        "VIRTUAL_ENV": str(env_dir),
+        "UV_PROJECT_ENVIRONMENT": str(env_dir),
+        "UV_NO_SYNC": "1",
+        "PYTHONPATH": str(work / "src"),
+        "PYTHONUNBUFFERED": "1",
+        "TMPDIR": str(tmp),
+        "CVML_ROOT": str(root),
+        "CVML_OUT": spec["out"],
+        "CVML_COMMIT": spec["commit"],
+        "CVML_THREADS": str(threads),
+    }
+    if spec["gpu"]:
+        env["CVML_GPU_FRACTION"] = GPU_FRACTION
+    else:
+        # A job without --gpu holds no gpu.lock, so it must not see the GPU.
+        env.pop("CVML_GPU_FRACTION", None)
+        env["CUDA_VISIBLE_DEVICES"] = ""
+    gpu = f" CVML_GPU_FRACTION={GPU_FRACTION}" if spec["gpu"] else " (no GPU)"
+    say(f"CVML_THREADS={threads}{gpu}")
+    try:
+        os.execvpe(spec["command"][0], spec["command"], env)
+    except OSError as error:
+        say(f"cannot run {spec['command'][0]}: {error}")
+        sys.exit(127)
+
+
+def job_end(spec_path: str) -> None:
+    """Run by systemd after the job, however it ended."""
+    spec = json.loads(Path(spec_path).read_text())
+    result = os.environ.get("SERVICE_RESULT", "unknown")
+    if result == "oom-kill":
+        say(f"killed: out of memory, the job passed its limit MemoryMax={spec['memory']}")
+    code, status = os.environ.get("EXIT_CODE", "?"), os.environ.get("EXIT_STATUS", "?")
+    say(f"end {stamp()} result={result} code={code} status={status}")
+    shutil.rmtree(spec["tmp"], ignore_errors=True)
+
+
+def remote_status(_: dict) -> None:
+    root = box_root()
+    units = systemctl("list-units", "cvml-*", "--all", "--no-legend", "--plain", "--no-pager")
+    print("units:", units.rstrip() or "  none", sep="\n")
+    properties = "MemoryMax,MemoryCurrent,CPUQuotaPerSecUSec"
+    print(f"{SLICE}:", systemctl("show", SLICE, "-p", properties).rstrip(), sep="\n")
+    for name in ("heavy.lock", "gpu.lock", "env.lock"):
+        state = "free"
+        if (root / "locks" / name).exists():
+            with (root / "locks" / name).open("a") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    state = "held"
+        print(f"{name}: {state}")
+    if root.exists():
+        free = shutil.disk_usage(root).free / 1024**3
+        print(f"disk: {free:.1f} GB free (jobs need {MIN_FREE_GB})")
+    if Path(NVIDIA_SMI).exists():
+        query = [NVIDIA_SMI, "--query-gpu=memory.used,memory.total", "--format=csv,noheader"]
+        done = subprocess.run(query, check=False, capture_output=True, text=True)
+        print(f"gpu memory used, total: {done.stdout.strip()}")
+
+
+def remote_logs(payload: dict) -> None:
+    jobs = []
+    for spec_path in (box_root() / "out" / payload["task"]).glob("*/cvml-*.json"):
+        spec = json.loads(spec_path.read_text())
+        if payload["unit"] in (None, spec["unit"]):
+            jobs.append((spec["submitted_ns"], spec["unit"], spec_path.with_suffix(".log")))
+    if not jobs:
+        raise BoxError("no such job")
+    _, unit, log = max(jobs)
+    print(f"== {unit} ({log})", flush=True)
+    out = sys.stdout.buffer
+    with log.open("rb") as handle:
+        out.write(b"".join(handle.readlines()[-payload["lines"] :]))
+        out.flush()
+        if not payload["follow"]:
+            return
+        while unit_state(unit) in RUNNING:
+            out.write(handle.read())
+            out.flush()
+            time.sleep(1)
+        out.write(handle.read())
+        out.flush()
+    ends = [line for line in log.read_bytes().splitlines() if line.startswith(b"box: end ")]
+    if not ends or b" result=success " not in ends[-1]:
+        sys.exit(1)
+
+
+def remote_fetch(payload: dict) -> None:
+    root, task, short = box_root(), payload["task"], payload["commit"][:12]
+    if not (root / "work" / task / short).is_dir():
+        raise BoxError(f"commit {short} of {task} is not on the box; name one with --commit")
+    found: dict[str, Path] = {}
+    # A file in $CVML_OUT/results replaces one of the same name in the code folder.
+    for base in (root / "work" / task / short, root / "out" / task / short):
+        for path in sorted((base / "results").rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                found[path.relative_to(base).as_posix()] = path
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+        for name, path in sorted(found.items()):
+            if path.stat().st_size >= FETCH_LIMIT_BYTES:
+                print(f"box: left on the box, 1 MB or more: {name}", file=sys.stderr)
+                continue
+            archive.add(path, arcname=name, recursive=False)
+
+
+REMOTE = {
+    "sync": remote_sync,
+    "env": remote_env,
+    "run": remote_run,
+    "status": remote_status,
+    "logs": remote_logs,
+    "fetch": remote_fetch,
+}
+
+
+# ---------------------------------------------------------------------------
+# On this machine
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def git(*args: str) -> bytes:
+    done = subprocess.run(["git", "-C", str(repo_root()), *args], check=False, capture_output=True)
+    if done.returncode != 0:
+        raise BoxError(f"git {args[0]} failed: {done.stderr.decode().strip()}")
+    return done.stdout
+
+
+def head() -> str:
+    return git("rev-parse", "HEAD").decode().strip()
+
+
+def uncommitted(*paths: str) -> str:
+    return git("status", "--porcelain", "--untracked-files=normal", "--", *paths).decode()
+
+
+def ssh(verb: str, payload: dict, data: bytes | None = None, capture: bool = False) -> bytes:
+    host = os.environ.get("CVML_BOX_HOST") or "box"
+    if host.startswith("-"):
+        raise BoxError(f"not a host name: {host}")
+    parts = ["python3", "-c", BOOTSTRAP, own_source(), "__remote__", verb, json.dumps(payload)]
+    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", host, shlex.join(parts)]
+    done = subprocess.run(
+        command,
+        check=False,
+        input=data,
+        stdin=subprocess.DEVNULL if data is None else None,
+        stdout=subprocess.PIPE if capture else None,
+    )
+    if done.returncode != 0:
+        # The box side has already said why.
+        sys.exit(done.returncode)
+    return done.stdout or b""
+
+
+def send_tar(verb: str, payload: dict, tar: bytes) -> None:
+    check = {"size": len(tar), "sha256": hashlib.sha256(tar).hexdigest()}
+    ssh(verb, {**payload, **check}, data=tar)
+
+
+def cmd_sync(args: argparse.Namespace) -> None:
+    dirty = uncommitted()
+    if dirty:
+        raise BoxError(f"not syncing: commit or remove these first\n{dirty.rstrip()}")
+    commit = head()
+    send_tar("sync", {"task": args.task, "commit": commit}, git("archive", "--format=tar", commit))
+
+
+def cmd_env(_: argparse.Namespace) -> None:
+    dirty = uncommitted(*ENV_FILES)
+    if dirty:
+        raise BoxError(f"not building: commit these first\n{dirty.rstrip()}")
+    commit = head()
+    tar = git("archive", "--format=tar", commit, "--", *ENV_FILES)
+    send_tar("env", {"hash": lock_hash(git("show", f"{commit}:uv.lock"))}, tar)
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    if not args.command:
+        raise BoxError("nothing to run: scripts/box run <task> [--gpu] [--heavy] -- <cmd>")
+    commit = head()
+    if uncommitted():
+        print(f"box: note: uncommitted changes are not run, only {commit[:12]}", file=sys.stderr)
+    text = os.environ.get("CVML_MIN_FREE_GB") or str(MIN_FREE_GB)
+    if not text.isdigit():
+        raise BoxError(f"CVML_MIN_FREE_GB is not a whole number: {text}")
+    payload = {
+        "task": args.task,
+        "commit": commit,
+        "gpu": args.gpu,
+        "heavy": args.heavy,
+        "command": args.command,
+        "min_free_gb": int(text),
+    }
+    ssh("run", payload)
+
+
+def cmd_status(_: argparse.Namespace) -> None:
+    ssh("status", {})
+
+
+def cmd_logs(args: argparse.Namespace) -> None:
+    payload = {"task": args.task, "unit": args.unit, "lines": args.lines, "follow": args.follow}
+    ssh("logs", payload)
+
+
+def cmd_fetch(args: argparse.Namespace) -> None:
+    commit = git("rev-parse", "--verify", f"{args.commit}^{{commit}}").decode().strip()
+    data = ssh("fetch", {"task": args.task, "commit": commit}, capture=True)
+    save_results(data, commit)
+
+
+def save_results(data: bytes, commit: str) -> None:
+    """Write the fetched files under results/, and nowhere else."""
+    root = repo_root()
+    allowed = root.resolve() / "results"
+    written = 0
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        for member in archive:
+            name = Path(member.name)
+            target = root / name
+            if (
+                not member.isfile()
+                or name.parts[:1] != ("results",)
+                or ".." in name.parts
+                or target.is_symlink()
+                or not target.resolve().is_relative_to(allowed)
+            ):
+                raise BoxError(f"refusing unexpected file from the box: {member.name}")
+            content = archive.extractfile(member).read()
+            # Files that came with the commit and were not changed are not results.
+            committed = subprocess.run(
+                ["git", "-C", str(root), "cat-file", "blob", f"{commit}:{name.as_posix()}"],
+                check=False,
+                capture_output=True,
+            )
+            if committed.returncode == 0 and committed.stdout == content:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            written += 1
+            print(f"box: fetched {name.as_posix()} ({len(content)} bytes)")
+    print(f"box: {written} file(s) fetched from {commit[:12]}")
+
+
+def task_name(value: str) -> str:
+    if not TASK_NAME.fullmatch(value):
+        raise argparse.ArgumentTypeError("use lower-case letters, digits, - and _")
+    return value
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="box", description="Run this project on the compute box.")
+    verbs = top.add_subparsers(dest="verb", required=True)
+
+    def verb(name: str, handler, help_text: str, task: bool = True) -> argparse.ArgumentParser:
+        sub = verbs.add_parser(name, help=help_text)
+        sub.set_defaults(handler=handler)
+        if task:
+            sub.add_argument("task", type=task_name)
+        return sub
+
+    verb("sync", cmd_sync, "send the committed code")
+    verb("env", cmd_env, "build the Python environment for uv.lock", task=False)
+    run = verb("run", cmd_run, "start a job: run <task> [--gpu] [--heavy] -- <cmd>")
+    run.add_argument("--gpu", action="store_true", help="use the GPU, one such job at a time")
+    run.add_argument("--heavy", action="store_true", help="40 GB of memory, one such job at a time")
+    verb("status", cmd_status, "jobs, locks, disk and GPU", task=False)
+    logs = verb("logs", cmd_logs, "show a job's log (default: the latest)")
+    logs.add_argument("unit", nargs="?")
+    logs.add_argument("-n", "--lines", type=int, default=100)
+    logs.add_argument("-f", "--follow", action="store_true", help="until the job ends")
+    fetch = verb("fetch", cmd_fetch, "copy results/ files under 1 MB back")
+    fetch.add_argument("--commit", default="HEAD")
+    return top
+
+
+def main(argv: list[str]) -> int:
+    try:
+        if argv[:1] == ["__remote__"]:
+            REMOTE[argv[1]](json.loads(argv[2]))
+        elif argv[:1] == ["__job__"]:
+            job(argv[1])
+        elif argv[:1] == ["__end__"]:
+            job_end(argv[1])
+        else:
+            # Everything after "--" is the job's own command line.
+            split = argv.index("--") if "--" in argv else len(argv)
+            args = parser().parse_args(argv[:split])
+            args.command = argv[split + 1 :]
+            if args.command and args.verb != "run":
+                raise BoxError("only `run` takes a command after --")
+            args.handler(args)
+    except BoxError as error:
+        print(f"box: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
