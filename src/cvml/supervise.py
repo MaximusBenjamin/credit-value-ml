@@ -14,7 +14,9 @@ path of a task file as its last argument::
         write_unit(task.out / unit.name, unit.key, tables)
 
 It computes every unit it is given and writes under ``task.out``, which differs
-from ``task.root`` only when a unit is recomputed for the trust check.
+from ``task.root`` only when a unit is recomputed for the trust check. A worker
+that uses several processes does so with :func:`pool_map`, so that a crash of
+one of them is a crash of the worker.
 
 ===================  ============  ==============================================
 Worker ended         Marks         Supervisor
@@ -27,13 +29,19 @@ with another code    some missing  fails: it would fail again
 """
 
 import json
+import multiprocessing
 import os
+import pickle
 import shutil
 import signal
 import subprocess
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -93,22 +101,64 @@ def _say(message: str) -> None:
     print(message, flush=True)
 
 
+def pool_map[T, R](function: Callable[[T], R], items: Iterable[T], processes: int) -> list[R]:
+    """``function`` of every item, in order, on up to ``processes`` spawned processes.
+
+    If one of them dies, this process ends with SIGABRT, which the supervisor
+    counts as a crash and retries. An error that ``function`` raises comes out
+    unchanged; one that cannot be sent back from a child arrives as a
+    ``RuntimeError`` naming it. ``function`` must be importable by name, and a script that calls
+    this needs the ``if __name__ == "__main__":`` guard.
+    """
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=processes, mp_context=spawn) as pool:
+        try:
+            return list(pool.map(partial(_call, function), items))
+        except BrokenProcessPool as error:
+            # Abort inside the ``with``: leaving it first would wait for the pool.
+            _say(f"pool_map: a child process died, aborting this worker: {error}")
+            sys.stderr.flush()
+            # The others must not live on beside the next worker.
+            for child in multiprocessing.active_children():
+                child.kill()
+            os.abort()
+
+
+def _call[T, R](function: Callable[[T], R], item: T) -> R:
+    """In a pool child: an error the parent could not rebuild would look like a crash."""
+    try:
+        return function(item)
+    except BaseException as error:
+        try:
+            pickle.loads(pickle.dumps(error))
+        except Exception:
+            raise RuntimeError(f"{type(error).__qualname__}: {error}") from error
+        raise
+
+
 def supervise(
     units: Sequence[Unit],
     command: Sequence[str],
     root: Path,
     log: Callable[[str], None] = _say,
+    *,
+    absolute_tolerance: float = 0.0,
 ) -> int:
     """Finish every unit under ``root``; 0 only when all their marks are valid.
 
     ``command`` starts a worker. Every worker of every run is recorded in
     ``root/run.json``, with the totals a result needs to report.
+
+    In the trust check two numbers agree when their difference is at most the
+    larger of ``TRUST_TOLERANCE`` times their size and ``absolute_tolerance``.
+    Raise the latter only for columns where so small a difference cannot matter,
+    never for returns or portfolio weights.
     """
     _check_names(units)
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     try:
-        _Run(tuple(units), tuple(command), root, log).work()
+        _Run(tuple(units), tuple(command), root, log, absolute_tolerance).work()
     except (_Stop, CheckpointError) as error:
         log(f"supervise: failed: {error}")
         return 1
@@ -123,8 +173,10 @@ class _Run:
         command: tuple[str, ...],
         root: Path,
         log: Callable[[str], None],
+        absolute_tolerance: float,
     ) -> None:
         self.units, self.command, self.root, self.log = units, command, root, log
+        self.absolute_tolerance = absolute_tolerance
         path = root / RUN_LOG
         self.record: dict[str, Any] = (
             json.loads(path.read_text()) if path.exists() else {"runs": 0, "workers": []}
@@ -212,7 +264,9 @@ class _Run:
                 f"trust check of {unit.name}: {NO_PROGRESS_LIMIT} workers in a row finished no unit"
             )
         difference = _difference(
-            load_unit(self.root / unit.name, unit.key), load_unit(scratch / unit.name, unit.key)
+            load_unit(self.root / unit.name, unit.key),
+            load_unit(scratch / unit.name, unit.key),
+            self.absolute_tolerance,
         )
         if difference:
             distrust(self.root / unit.name)
@@ -305,7 +359,11 @@ class _Run:
         partial_file.replace(self.root / RUN_LOG)
 
 
-def _difference(first: dict[str, pl.DataFrame], second: dict[str, pl.DataFrame]) -> str | None:
+def _difference(
+    first: dict[str, pl.DataFrame],
+    second: dict[str, pl.DataFrame],
+    absolute_tolerance: float = 0.0,
+) -> str | None:
     """What differs between two results: floats beyond the tolerance, anything else at all."""
     if first.keys() != second.keys():
         return f"tables {sorted(first)} against {sorted(second)}"
@@ -316,19 +374,20 @@ def _difference(first: dict[str, pl.DataFrame], second: dict[str, pl.DataFrame])
         for column in table.columns:
             pairs = zip(leaves(table[column], column), leaves(other[column], column), strict=True)
             for (label, a), (_, b) in pairs:
-                if len(a) != len(b) or not _same(a, b):
+                if len(a) != len(b) or not _same(a, b, absolute_tolerance):
                     return f"table {name}, column {label}"
     return None
 
 
-def _same(a: pl.Series, b: pl.Series) -> bool:
+def _same(a: pl.Series, b: pl.Series, absolute_tolerance: float) -> bool:
     if not a.dtype.is_float():
         return a.equals(b)
     if not a.is_null().equals(b.is_null()):
         return False
     x, y = a.drop_nulls().cast(pl.Float64), b.drop_nulls().cast(pl.Float64)
     scale = pl.DataFrame({"x": x.abs(), "y": y.abs()}).max_horizontal()
-    return bool(((x - y).abs() <= TRUST_TOLERANCE * scale).all())
+    allowed = (TRUST_TOLERANCE * scale).clip(lower_bound=absolute_tolerance)
+    return bool(((x - y).abs() <= allowed).all())
 
 
 def _check_names(units: Sequence[Unit]) -> None:

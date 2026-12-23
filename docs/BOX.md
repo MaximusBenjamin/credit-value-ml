@@ -89,11 +89,23 @@ for unit in task.units:
 - Run the worker directly (`[sys.executable, ...]`), not through a shell or `uv run`: the signal
   that ends it is how a crash is told from an error.
 - A worker that dies by a signal is replaced for the missing units, and the last unit it finished
-  is recomputed and compared (relative difference at most 1e-6, value by value). An exit code with
-  units missing fails at once. So does a pool child that crashes, if the worker turns that into a
-  Python error.
+  is recomputed and compared, value by value. An exit code with units missing fails at once.
+- Two numbers agree when their difference is at most 1e-6 times their size, or at most
+  `absolute_tolerance`, whichever is larger. The default, 0, is the strict one. Only the tuning,
+  T18 and T18b runs pass `absolute_tolerance=1e-6`: their columns are log spreads, signals,
+  probabilities and losses, and a column near zero can differ by more than its own size from
+  rounding alone. Never pass it for tables with returns or portfolio weights.
 - It stops after 3 workers in a row that finished nothing, or 10 crashes in one run.
 - `<root>/run.json` records every worker and counts the crashes, over all runs.
+
+A worker that needs several processes uses `cvml.supervise.pool_map(function, items, processes)`,
+which returns the results in the order of the items. If a pool child dies, the helper kills the
+others and ends the worker with SIGABRT, so it is retried like any crash. An error raised by
+`function` comes out unchanged: the worker exits with code 1 and there is no retry. (An error that
+cannot be sent back from a child arrives as a `RuntimeError` naming it, with the same effect.) Do
+not use `multiprocessing.Pool`, which can wait forever for a dead child. The processes are started
+with `spawn`, so `function` must be defined at the top level of an importable module or of the
+worker script, and that script needs an `if __name__ == "__main__":` guard.
 
 What the supervisor or a reader says, and what to do:
 

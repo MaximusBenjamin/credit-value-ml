@@ -2,9 +2,11 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import polars as pl
@@ -14,7 +16,16 @@ from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
 from cvml.checkpoint import DISTRUSTED, MARK, Key, load_unit, write_unit
-from cvml.supervise import CRASH_LIMIT, NO_PROGRESS_LIMIT, Unit, _difference, supervise
+from cvml.supervise import (
+    CRASH_LIMIT,
+    NO_PROGRESS_LIMIT,
+    TRUST_TOLERANCE,
+    Unit,
+    _difference,
+    _same,
+    pool_map,
+    supervise,
+)
 
 KEY = Key("c0ffee", "settings-1", "inputs-1")
 
@@ -24,6 +35,8 @@ KEY = Key("c0ffee", "settings-1", "inputs-1")
 #   torn: the death happens while the next unit is being written
 #   at_exit: it aborts while Python shuts down
 #   shift: added, relative, to every value it computes
+#   add: added, absolute, to every value it computes
+# The plan's "values", if given, replaces the values of every unit.
 #   always: applies to every launch that has no entry of its own
 WORKER = """
 import atexit, hashlib, json, os, resource, signal, sys
@@ -68,7 +81,8 @@ for number, unit in enumerate(task.units):
     if step.get("die_at") == unit.name:
         die(step["die"])
     digest = hashlib.sha256(unit.name.encode()).digest()
-    values = [(byte + 1) / 7 * (1 + step.get("shift", 0.0)) for byte in digest[:4]]
+    values = plan.get("values") or [(byte + 1) / 7 for byte in digest[:4]]
+    values = [v * (1 + step.get("shift", 0.0)) + step.get("add", 0.0) for v in values]
     if die_here:
         checkpoint._flush = lambda path: die(step["die"])
     checkpoint.write_unit(task.out / unit.name, unit.key, {"t": pl.DataFrame({"v": values})})
@@ -92,9 +106,15 @@ class Job:
         for counter in ("compute", "check"):
             (self.home / counter).unlink(missing_ok=True)
 
-    def run(self) -> int:
+    def run(self, absolute_tolerance: float = 0.0) -> int:
         command = [sys.executable, str(self.home / "worker.py"), str(self.home)]
-        return supervise(self.units, command, self.root, log=self.messages.append)
+        return supervise(
+            self.units,
+            command,
+            self.root,
+            log=self.messages.append,
+            absolute_tolerance=absolute_tolerance,
+        )
 
     @property
     def log(self) -> str:
@@ -408,6 +428,278 @@ def test_recomputed_results_are_compared_value_by_value() -> None:
     ):
         assert column in _difference(base, other)
     assert "tables" in _difference(base, {})
+
+
+# The two columns near zero are 1e-9 apart, the two near one 1e-3.
+@pytest.mark.parametrize(
+    ("values", "add", "code_with_floor"),
+    [([2e-9, 2e-9], 1e-9, 0), ([1.0, 1.0], 1e-3, 1)],
+    ids=["near zero", "near one"],
+)
+def test_C99_the_floor_forgives_rounding_near_zero_only(
+    tmp_path: Path, values: list[float], add: float, code_with_floor: int
+) -> None:
+    for floor, code in ((0.0, 1), (1e-6, code_with_floor)):
+        home = tmp_path / str(floor)
+        home.mkdir()
+        job = Job(home, values=values, compute=[{"die": "abort", "after": 2}], check=[{"add": add}])
+        assert job.run(absolute_tolerance=floor) == code, job.log
+        assert job.launches("check") == 1
+        if code:
+            assert "recomputed result differs: table t, column v" in job.log
+            assert (job.root / "m" / "01" / DISTRUSTED).exists()
+        else:
+            assert "trust check: m/01 agrees" in job.log
+            assert not (job.root / "m" / "01" / DISTRUSTED).exists()
+
+
+finite = st.floats(allow_nan=False, allow_infinity=False, min_value=-1e12, max_value=1e12)
+# A second number that is often close to the first, at any size.
+pairs = st.one_of(
+    st.tuples(finite, finite),
+    st.tuples(finite, st.floats(-3e-6, 3e-6)).map(lambda p: (p[0], p[0] * (1 + p[1]))),
+    st.tuples(st.floats(-1e-5, 1e-5), st.floats(-1e-5, 1e-5)),
+)
+
+
+@settings(max_examples=2000)
+@given(pair=pairs, floor=st.one_of(st.just(0.0), st.just(1e-6), st.floats(0.0, 1e3)))
+def test_C99_two_numbers_agree_exactly_by_the_rule(pair: tuple[float, float], floor: float) -> None:
+    x, y = pair
+    agree = abs(x - y) <= max(TRUST_TOLERANCE * max(abs(x), abs(y)), floor)
+    for a, b in ((x, y), (y, x)):
+        assert _same(pl.Series([a]), pl.Series([b]), floor) == agree
+
+
+# A worker whose units are computed by pool_map. plan.json names the unit at which
+# one pool child dies (how: "kill" or "abort", at most "times" times) or raises
+# (how: "raise", or "raise-odd" for an error that cannot be rebuilt from a pickle).
+# With "stubborn", the other children ignore SIGTERM and stay busy.
+POOL_WORKER = """
+import hashlib, json, os, resource, signal, sys, time
+from pathlib import Path
+import polars as pl
+from cvml.checkpoint import write_unit
+from cvml.supervise import pool_map, read_task
+
+# No core dumps, here and in the pool children.
+hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+resource.setrlimit(resource.RLIMIT_CORE, (0 if hard == 0 else 1, hard))
+
+
+class Odd(Exception):
+    def __init__(self, what, where):
+        super().__init__(f"{what} {where}")
+
+
+def compute(item):
+    home, unit, index, payload = item
+    home = Path(home)
+    plan = json.loads((home / "plan.json").read_text())
+    with (home / "children").open("a") as handle:
+        handle.write(f"{os.getpid()}\\n")
+    deaths = plan.get("deaths", {}).get(unit, 0)
+    mark = home / ("died-" + unit.replace("/", "-"))
+    died = mark.stat().st_size if mark.exists() else 0
+    if deaths and index == 0:
+        if plan["how"] == "raise":
+            raise ValueError("planned failure in a pool child")
+        if plan["how"] == "raise-odd":
+            raise Odd("planned failure", "in a pool child")
+        if died < deaths:
+            while plan.get("stubborn") and not (home / "stubborn").exists():
+                time.sleep(0.01)
+            with mark.open("a") as handle:
+                handle.write("x")
+            if plan["how"] == "abort":
+                os.abort()
+            os.kill(os.getpid(), signal.SIGKILL)
+    elif deaths and plan.get("stubborn") and index == 1 and not died:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        (home / "stubborn").write_text(str(os.getpid()))
+        time.sleep(600)
+    digest = hashlib.sha256(f"{unit} {index}".encode()).digest()
+    return (digest[0] + 1) / 7
+
+
+if __name__ == "__main__":
+    home, task = sys.argv[1], read_task(sys.argv[-1])
+    payload = json.loads((Path(home) / "plan.json").read_text()).get("payload", 0)
+    for unit in task.units:
+        items = [(home, unit.name, index, bytes(payload)) for index in range(6)]
+        values = pool_map(compute, items, processes=2)
+        write_unit(task.out / unit.name, unit.key, {"t": pl.DataFrame({"v": values})})
+        if task.out == task.root:
+            with (Path(home) / "computed").open("a") as handle:
+                handle.write(f"compute {unit.name}\\n")
+"""
+
+# The job itself: the parent process that supervises and exits with the result.
+POOL_JOB = """
+import sys
+from pathlib import Path
+from cvml.checkpoint import Key
+from cvml.supervise import Unit, supervise
+
+home, units = Path(sys.argv[1]), int(sys.argv[2])
+key = Key("c0ffee", "settings-1", "inputs-1")
+command = [sys.executable, str(home / "worker.py"), str(home)]
+sys.exit(supervise([Unit(f"m/{i:02d}", key) for i in range(units)], command, home / "out"))
+"""
+
+# C98: every case ends within this many seconds.
+TIME_LIMIT = 60
+
+
+class PoolJob(Job):
+    def __init__(self, home: Path, units: int = 4, **plan: object) -> None:
+        super().__init__(home, units, **plan)
+        (home / "worker.py").write_text(POOL_WORKER)
+        (home / "job.py").write_text(POOL_JOB)
+        self.output = ""
+
+    def run(self) -> int:
+        command = [sys.executable, str(self.home / "job.py"), str(self.home), str(len(self.units))]
+        log = self.home / "job.log"
+        with log.open("w") as handle:
+            job = subprocess.Popen(
+                command, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True
+            )
+            try:
+                return job.wait(timeout=TIME_LIMIT)
+            finally:
+                self.output = log.read_text()
+                if job.poll() is None:
+                    os.killpg(job.pid, signal.SIGKILL)
+                    job.wait()
+
+    def outcomes(self) -> list[tuple[str, str, str | None]]:
+        return [(w["kind"], w["outcome"], w["signal"]) for w in self.record()["workers"]]
+
+    def survivors(self) -> list[int]:
+        """Pool children still alive; they are killed, so that no test leaves any."""
+        alive = []
+        for pid in {int(line) for line in (self.home / "children").read_text().split()}:
+            deadline = time.monotonic() + 5
+            while _alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if _alive(pid):
+                alive.append(pid)
+                os.kill(pid, signal.SIGKILL)
+        return alive
+
+    def assert_as_unbroken(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            unbroken = PoolJob(Path(temp), units=len(self.units))
+            assert unbroken.run() == 0, unbroken.output
+            for name, table in unbroken.results().items():
+                assert_frame_equal(self.results()[name], table)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    ("how", "payload"),
+    [("kill", 0), ("abort", 0), ("kill", 4_000_000)],
+    ids=["kill", "abort", "big"],
+)
+def test_C98_a_pool_child_that_dies_once_is_retried(tmp_path: Path, how: str, payload: int) -> None:
+    job = PoolJob(tmp_path, how=how, deaths={"m/01": 1}, payload=payload)
+    assert job.run() == 0, job.output
+    assert job.outcomes() == [
+        ("compute", "crashed before complete", "SIGABRT"),
+        ("check", "complete", None),
+        ("compute", "complete", None),
+    ]
+    assert job.computed() == ["m/00", "m/01", "m/02", "m/03"]
+    assert "pool_map: a child process died" in job.output
+    assert job.survivors() == []
+    job.assert_as_unbroken()
+    job.assert_tidy()
+
+
+def test_C98_a_pool_child_that_dies_every_time_stops_after_three(tmp_path: Path) -> None:
+    job = PoolJob(tmp_path, how="kill", deaths={"m/01": 99})
+    assert job.run() == 1, job.output
+    compute = [w for w in job.outcomes() if w[0] == "compute"]
+    assert compute == [("compute", "crashed before complete", "SIGABRT")] * (1 + NO_PROGRESS_LIMIT)
+    assert job.computed() == ["m/00"]
+    assert "finished no unit" in job.output and "m/01" in job.output
+    assert job.survivors() == []
+
+
+@pytest.mark.parametrize(
+    ("how", "shown"),
+    [
+        ("raise", "ValueError: planned failure in a pool child"),
+        ("raise-odd", "RuntimeError: Odd: planned failure in a pool child"),
+    ],
+)
+def test_C98_an_error_in_the_function_fails_at_once_and_is_shown(
+    tmp_path: Path, how: str, shown: str
+) -> None:
+    job = PoolJob(tmp_path, how=how, deaths={"m/01": 1})
+    assert job.run() == 1, job.output
+    assert job.outcomes() == [("compute", "failed", None)]
+    assert job.record()["workers"][0]["exit_code"] == 1
+    assert shown in job.output
+    assert "failed with exit code 1" in job.output
+    assert "pool_map: a child process died" not in job.output
+    assert job.survivors() == []
+
+
+def test_C98_no_pool_child_outlives_the_aborted_worker(tmp_path: Path) -> None:
+    job = PoolJob(tmp_path, units=1, how="kill", deaths={"m/00": 1}, stubborn=True)
+    assert job.run() == 0, job.output
+    assert int((tmp_path / "stubborn").read_text()) > 0
+    assert job.survivors() == []
+
+
+# How many times a pool child dies at each unit.
+death_counts = st.lists(st.sampled_from([0, 0, 0, 1, 2, 3]), min_size=1, max_size=6)
+
+
+@settings(deadline=None, max_examples=20)
+@given(deaths=death_counts)
+def test_C98_any_schedule_of_pool_crashes_ends_as_the_rules_say(deaths: list[int]) -> None:
+    left, done, streak, crashes, succeeds = list(deaths), 0, 0, 0, True
+    while True:
+        finished = 0
+        while done < len(left) and not left[done]:
+            done, finished = done + 1, finished + 1
+        if done == len(left):
+            break
+        left[done] -= 1
+        crashes += 1
+        streak = 0 if finished else streak + 1
+        if streak == NO_PROGRESS_LIMIT or crashes == CRASH_LIMIT:
+            succeeds = False
+            break
+    with tempfile.TemporaryDirectory() as temp:
+        plan = {f"m/{i:02d}": count for i, count in enumerate(deaths)}
+        job = PoolJob(Path(temp), units=len(deaths), how="kill", deaths=plan)
+        assert job.run() == (0 if succeeds else 1), job.output
+        assert job.record()["crashed_before_complete"] == crashes
+        assert job.computed() == [u.name for u in job.units][:done]
+        assert job.survivors() == []
+        if succeeds:
+            job.assert_as_unbroken()
+
+
+def test_pool_map_keeps_the_order_of_the_items() -> None:
+    assert pool_map(abs, range(-20, 0), processes=3) == list(range(20, 0, -1))
+    assert pool_map(abs, [], processes=2) == []
+
+
+def test_pool_map_passes_the_error_of_the_function_on() -> None:
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        pool_map(int, ["1", "x", "3"], processes=2)
 
 
 def test_the_supervisor_imports_no_torch() -> None:
