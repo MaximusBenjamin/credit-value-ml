@@ -1,0 +1,159 @@
+"""What dropping bonds with missing accounts does to the flexible and the linear model.
+
+:func:`compare_missing` compares M1 with L1 at equal risk in three settings:
+
+* ``all``: trained and scored on every eligible row (arms ``m1``, ``l1``);
+* ``complete``: trained and scored only on rows with every input
+  (``m1-complete``, ``l1-complete``);
+* ``noaccounts``: every row, models without the account inputs
+  (``m1-noaccounts``, ``l1-noaccounts``).
+
+Each is also shown on the rows that all three score, those of the ``complete``
+arms, so that a difference there comes from the model and not from the universe.
+
+Every number is a measurement with an interval, not a test of significance::
+
+    table = compare_missing(load_panel(), signals)  # arm name -> cusip, month, signal
+"""
+
+import numpy as np
+import polars as pl
+
+from cvml.config import Config, load_config
+from cvml.data.equity import FINANCIAL_FF17
+from cvml.evaluate import stats
+from cvml.evaluate.compare import sharpe_difference
+from cvml.portfolio.sorts import UNIVERSES, backtest, prepare
+
+__all__ = ["ARMS", "compare_missing"]
+
+# The arms of each training setting: the flexible model and the linear one.
+ARMS = {
+    "all": ("m1", "l1"),
+    "complete": ("m1-complete", "l1-complete"),
+    "noaccounts": ("m1-noaccounts", "l1-noaccounts"),
+}
+# The setting and the rows it is shown on. ``complete`` scores no other rows.
+_CELLS = (
+    ("all", "all_rows"),
+    ("noaccounts", "all_rows"),
+    ("all", "complete_rows"),
+    ("complete", "complete_rows"),
+    ("noaccounts", "complete_rows"),
+)
+# Financials are banks, insurers and other financial firms (``ff17num``).
+_INDUSTRIES = {
+    "all": pl.lit(True),
+    "financial": pl.col("ff17num") == FINANCIAL_FF17,
+    "other": pl.col("ff17num") != FINANCIAL_FF17,
+}
+_KEYS = ["cusip", "month"]
+_SCHEMA = {
+    "model": pl.String,
+    "evaluated_on": pl.String,
+    "industry": pl.String,
+    "universe": pl.String,
+    "bond_months": pl.Int64,
+    "bond_months_lost": pl.Int64,
+    "n_months": pl.Int64,
+    **{name: pl.Float64 for name in ("sharpe_m1", "sharpe_l1", "difference", "ci_low", "ci_high")},
+}
+
+
+def compare_missing(
+    panel: pl.DataFrame, signals: dict[str, pl.DataFrame], config: Config | None = None
+) -> pl.DataFrame:
+    """M1 minus L1 in yearly net Sharpe ratio, by setting, rows, industry and universe.
+
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel` and
+    ``signals`` holds every arm of :data:`ARMS`, each with ``cusip``, ``month``
+    (formation month) and ``signal``. A bond-month with a null signal is not
+    scored. Raises on a signal without a bond-month in the panel, when the two
+    models of a setting score different bond-months, when ``complete`` scores a
+    row that ``all`` does not, or when ``noaccounts`` and ``all`` differ.
+
+    One row per cell. ``bond_months`` counts the eligible bond-months scored that
+    have a return month, and ``bond_months_lost`` those that the ``all`` arms
+    score on all rows and this cell does not. ``n_months`` counts the return
+    months with a portfolio. The Sharpe ratios are null when those months have a
+    gap or are too few to test, as a small industry can leave them.
+    """
+    config = config or load_config()
+    book = prepare(panel, config)
+    scored = {
+        arm: signals[arm]
+        .filter(pl.col("signal").is_not_null())
+        .with_columns(pl.col("cusip").cast(pl.String), pl.col("month").cast(pl.Int64))
+        for pair in ARMS.values()
+        for arm in pair
+    }
+    industry = panel.select(pl.col("cusip").cast(pl.String), "month", "ff17num")
+    _check_rows(scored, industry)
+    complete_rows = scored[ARMS["complete"][0]].select(_KEYS)
+    eligible = book.rows.filter("eligible").select(*_KEYS, "hy")
+
+    rows: list[dict[str, object]] = []
+    for name, wanted in _INDUSTRIES.items():
+        members = industry.filter(wanted).select(_KEYS)
+        reference = _count(eligible, scored[ARMS["all"][0]].join(members, on=_KEYS, how="semi"))
+        for model, evaluated_on in _CELLS:
+            tables = [scored[arm].join(members, on=_KEYS, how="semi") for arm in ARMS[model]]
+            if evaluated_on == "complete_rows":
+                tables = [table.join(complete_rows, on=_KEYS, how="semi") for table in tables]
+            counts = _count(eligible, tables[0])
+            m1, l1 = (backtest(book, table) for table in tables)
+            for universe in UNIVERSES:
+                rows.append(
+                    {
+                        "model": model,
+                        "evaluated_on": evaluated_on,
+                        "industry": name,
+                        "universe": universe,
+                        "bond_months": counts[universe],
+                        "bond_months_lost": reference[universe] - counts[universe],
+                        **_compare(m1.returns(universe), l1.returns(universe), config),
+                    }
+                )
+    return pl.DataFrame(rows, schema=_SCHEMA)
+
+
+def _check_rows(scored: dict[str, pl.DataFrame], panel_keys: pl.DataFrame) -> None:
+    """Raise unless each setting scores the bond-months it says it does."""
+    # The industry filter would drop such a row before the backtest could refuse it.
+    for arm, table in scored.items():
+        unknown = table.join(panel_keys, on=_KEYS, how="anti").height
+        if unknown:
+            raise ValueError(f"{arm}: {unknown} signals have no bond-month in the panel")
+    keys = {model: scored[pair[0]].select(_KEYS).sort(_KEYS) for model, pair in ARMS.items()}
+    for model, (flexible, linear) in ARMS.items():
+        if not scored[linear].select(_KEYS).sort(_KEYS).equals(keys[model]):
+            raise ValueError(f"{flexible} and {linear} score different bond-months")
+    outside = keys["complete"].join(keys["all"], on=_KEYS, how="anti").height
+    if outside:
+        raise ValueError(f"{outside} bond-months of the complete arms are not in the all arms")
+    if not keys["noaccounts"].equals(keys["all"]):
+        raise ValueError("the noaccounts arms and the all arms score different bond-months")
+
+
+def _count(eligible: pl.DataFrame, table: pl.DataFrame) -> dict[str, int]:
+    """Eligible bond-months of ``table`` in each universe."""
+    found = eligible.join(table.select(_KEYS), on=_KEYS, how="semi")["hy"]
+    return {
+        universe: int((found == high_yield).sum()) for universe, high_yield in UNIVERSES.items()
+    }
+
+
+def _compare(m1: pl.DataFrame, l1: pl.DataFrame, config: Config) -> dict[str, object]:
+    """The months of the two portfolios and, when they can be compared, their Sharpe ratios."""
+    months = m1["month"].to_numpy()
+    cell: dict[str, object] = {"n_months": len(months)}
+    if len(months) >= stats.MIN_MONTHS and np.all(np.diff(months) == 1):
+        gap = sharpe_difference(m1, l1, config)
+        cell |= {
+            "sharpe_m1": gap.sharpe_a,
+            "sharpe_l1": gap.sharpe_b,
+            "difference": gap.difference,
+            "ci_low": gap.ci_low,
+            "ci_high": gap.ci_high,
+        }
+    return cell
