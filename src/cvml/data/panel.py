@@ -2,11 +2,13 @@
 
 One row per bond and month, with only the columns the study reads and every row
 of the raw panel: whether a row is in the universe is a flag with a reason, never
-a deletion. Returns, ``mcap_e`` and ``sze`` of holdout months are null until the
-holdout is opened (see :mod:`cvml.data.calendar`): ``mcap_e`` and ``sze`` are
-market values, at the end price and at the signal date, so from one month to the
-next they almost or roughly give the price return. Nothing is computed from the
-values and nothing is filled in.
+a deletion. Returns, market values, spreads, durations and the published value
+signals of holdout months are null until the holdout is opened (see
+:mod:`cvml.data.calendar`). ``mcap_e`` and ``sze`` are market values, at the end
+price and at the signal date, so from one month to the next they almost or
+roughly give the price return; the change of ``cs`` times ``md_dur`` is most of
+it. ``eligible`` and ``ineligible_reason`` are set from the real values of every
+month. Nothing is filled in.
 
 Downstream code reads the table with :func:`load_panel` and gets next month's
 return from :func:`cvml.data.calendar.forward_returns`.
@@ -66,7 +68,17 @@ COLUMNS = (
 )
 
 # Null after the development period while the holdout is closed.
-_LOCKED_COLUMNS = (*RETURN_COLUMNS, "mcap_e", "sze")
+_LOCKED_COLUMNS = (
+    *RETURN_COLUMNS,
+    "mcap_e",
+    "sze",
+    "cs",
+    "md_dur",
+    "val_hz",
+    "val_hz_dts",
+    "val_ipr",
+    "val_ipr_dts",
+)
 _REPOSITORY = Path(__file__).resolve().parents[3]
 _log = logging.getLogger(__name__)
 
@@ -103,6 +115,7 @@ def build_panel(path: Path | None = None, config: Config | None = None) -> pl.Da
         .then(pl.lit("no_duration"))
     )
     locked = returns_locked(pl.col("month"), config)
+    # One step: ``reason`` is computed from the values before they are locked.
     result = table.with_columns(
         *(pl.when(locked).then(None).otherwise(name).alias(name) for name in _LOCKED_COLUMNS),
         hy=pl.col("spc_rat") == universe.hy_spc_rat,

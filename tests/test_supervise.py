@@ -207,6 +207,7 @@ def test_C94_b_the_same_crash_every_time_stops_after_three(tmp_path: Path) -> No
     job = Job(tmp_path, compute_always={"die": "abort", "die_at": "m/01"})
     assert job.run() == 1
     # One worker that finished m/00, then three that finished nothing.
+    assert NO_PROGRESS_LIMIT == 3
     assert job.launches() == 1 + NO_PROGRESS_LIMIT
     assert job.launches("check") == 1
     assert "finished no unit" in job.log and "m/01" in job.log

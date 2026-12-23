@@ -93,7 +93,9 @@ def test_nan_is_missing_and_nothing_is_filled(tmp_path: Path) -> None:
     )
     table = _build(holes, tmp_path)
     assert table["cs"].is_nan().sum() == 0
-    assert table["cs"].null_count() == holes["cs"].is_nan().sum() > 0
+    # Development months only: the spreads of holdout months are locked.
+    missing = holes.filter(calendar.month_index("date") <= DEVELOPMENT_END)["cs"].is_nan().sum()
+    assert table.filter(pl.col("month") <= DEVELOPMENT_END)["cs"].null_count() == missing > 0
 
 
 def test_C10_in_default_is_not_eligible(tmp_path: Path) -> None:
@@ -165,8 +167,8 @@ def test_C20_holdout_returns_are_not_in_the_table(tmp_path: Path) -> None:
     assert closed.height > 0
     for name in calendar.RETURN_COLUMNS:
         assert closed[name].null_count() == closed.height, name
-    # Everything else stays: the rows, their spreads and their flags.
-    assert closed["cs"].null_count() == 0 and closed["eligible"].any()
+    # The rows and their flags stay.
+    assert closed["eligible"].any()
     december = table.filter(month=DEVELOPMENT_END)
     assert december["ret_vw"].null_count() == 0
 
@@ -188,8 +190,11 @@ def test_C20_an_empty_record_opens_nothing(tmp_path: Path, closed_holdout: Path)
     assert not derived.exists()
 
 
-@pytest.mark.parametrize("column", ["mcap_e", "sze"])
-def test_C20_market_values_of_holdout_months_are_locked(
+@pytest.mark.parametrize(
+    "column",
+    ["mcap_e", "sze", "cs", "md_dur", "val_hz", "val_hz_dts", "val_ipr", "val_ipr_dts"],
+)
+def test_C20_values_of_holdout_months_are_locked(
     column: str, tmp_path: Path, closed_holdout: Path
 ) -> None:
     raw = _raw()
@@ -206,6 +211,22 @@ def test_C20_market_values_of_holdout_months_are_locked(
 
     closed_holdout.write_text(_record())
     assert _build(raw, tmp_path)[column].null_count() == 0
+
+
+def test_C11_C20_the_lock_changes_no_flag(tmp_path: Path, closed_holdout: Path) -> None:
+    number = pl.int_range(pl.len())
+    raw = _raw().with_columns(
+        cs=pl.when(number % 11 == 0).then(None).when(number % 13 == 0).then(0.0).otherwise("cs"),
+        md_dur=pl.when(number % 17 == 0).then(None).otherwise("md_dur"),
+    )
+    flags = ["cusip", "month", "ineligible_reason", "eligible"]
+    closed = _build(raw, tmp_path)
+    closed_holdout.write_text(_record())
+    opened = _build(raw, tmp_path)
+    assert_frame_equal(closed.select(flags), opened.select(flags))
+    late = closed.filter(pl.col("month") > DEVELOPMENT_END)
+    reasons = {None, "no_spread", "spread_not_positive", "no_duration"}
+    assert reasons <= set(late["ineligible_reason"])
 
 
 def test_C20_settings_cannot_unlock_the_table(tmp_path: Path) -> None:

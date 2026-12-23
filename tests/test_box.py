@@ -56,6 +56,10 @@ with open(os.path.join(state, "calls"), "a") as log:
     log.write(json.dumps(["systemd-run", *args]) + "\\n")
 split = args.index("--")
 options, command = args[:split], args[split + 1:]
+# Each of these ties the job to the caller, so that it would end with the SSH session.
+attached = {"--wait", "--pipe", "--pty", "--scope"} & set(options)
+if attached:
+    sys.exit(f"not detached: {sorted(attached)}")
 unit = options[options.index("--unit") + 1]
 props = dict(options[i + 1].split("=", 1) for i, a in enumerate(options) if a == "-p")
 supervisor = '''

@@ -2,8 +2,7 @@
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The holdout stays closed: no test here reads a return of this study
-after 2018-12. C04 takes the full-period median return from the publisher's
-reconciliation function, which is what that function may serve.
+after 2018-12, and C04 takes its medians over the development period.
 """
 
 import logging
@@ -43,16 +42,16 @@ def test_C03_real_panel_keys(table: pl.DataFrame) -> None:
 
 
 def test_C04_real_panel_units(table: pl.DataFrame) -> None:
-    published = calendar.published_signal_returns("cs")
-    cs = table["cs"].median()
-    duration = table["md_dur"].median()
-    ret = published["next_ret_vw"].median()
+    development = table.filter(pl.col("month") <= DEVELOPMENT_END)
+    cs = development["cs"].median()
+    duration = development["md_dur"].median()
+    ret = development["ret_vw"].median()
     # sze is in million and fce_val in thousand dollars, so their ratio is price over par.
-    price = table.select((pl.col("sze") / (pl.col("fce_val") / 1000)).median()).item()
+    price = development.select((pl.col("sze") / (pl.col("fce_val") / 1000)).median()).item()
     print(f"\nmedian cs {cs:.5f}, md_dur {duration:.3f}, ret_vw {ret:.5f}, price/par {price:.3f}")
-    assert cs == pytest.approx(0.0141, abs=0.0005)
+    assert cs == pytest.approx(0.0162, abs=0.0005)
     assert 5.0 <= duration <= 5.5
-    assert round(ret, 4) == 0.0039
+    assert round(ret, 4) == 0.0037
     assert 0.8 < price < 1.25
 
 

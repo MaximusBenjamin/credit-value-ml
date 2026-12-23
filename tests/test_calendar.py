@@ -2,6 +2,7 @@ import ast
 import hashlib
 import json
 import logging
+import re
 import shutil
 from dataclasses import replace
 from datetime import datetime
@@ -295,12 +296,38 @@ _PANEL = "src/cvml/data/panel.py"
 _DAILY = "src/cvml/data/daily.py"
 _RECONCILE = "src/cvml/evaluate/reconcile.py"
 _MANIFEST = "src/cvml/data/manifest.py"  # also the download script
+_EQUITY = "src/cvml/data/equity.py"
+_CHECKPOINT = "src/cvml/checkpoint.py"
+# Names that open a data file, and the modules that may use them.
+OPENERS = (
+    "read_parquet",
+    "scan_parquet",
+    "read_ipc",
+    "scan_ipc",
+    "read_table",
+    "ParquetFile",
+    "ParquetDataset",
+    "scan_pyarrow_dataset",
+    "open_dataset",
+)
+_OPENING = {_CHECKPOINT, _CALENDAR, _DAILY, _EQUITY, _PANEL, _RECONCILE}
+# The modules that may find the raw data folder.
+_FINDING = {_MANIFEST, _CALENDAR, _DAILY, _EQUITY, _RECONCILE}
 GUARDED_NAMES = {
     "published_signal_returns": {_CALENDAR, _RECONCILE},
-    "_join_next": {_CALENDAR, _PANEL},
+    "_join_next": {_CALENDAR},
     "_read_columns": {_CALENDAR, _PANEL},
     "raw_panel_path": {_CALENDAR, _PANEL},
+    "raw_daily_path": {_DAILY},
+    "stock_path": {_EQUITY},
+    "default_dir": _FINDING,
+    "load_manifest": _FINDING,
+    **dict.fromkeys(OPENERS, _OPENING),
 }
+# Any other function of this form stays in the module that defines it.
+_RAW_PATH = re.compile(r"raw_\w+_path")
+# A private name imported by Python code inside another kind of script.
+_PRIVATE_IMPORT = re.compile(r"\bfrom\s+cvml[\w.]*\s+import\s+[^\n]*?(?<![\w.])(_(?!_)\w+)")
 # Parts of the raw files' names and folders.
 GUARDED_FILES = {
     "main_panel": {_CALENDAR, _PANEL, _MANIFEST},
@@ -312,7 +339,7 @@ GUARDED_FILES = {
 }
 
 
-def _used(source: str) -> tuple[set[str], list[str]]:
+def _used(source: str, guarded: dict[str, set[str]]) -> tuple[set[str], list[str]]:
     """The names a Python file refers to, and its strings other than docstrings."""
     tree = ast.parse(source)
     docstrings = {
@@ -342,13 +369,74 @@ def _used(source: str) -> tuple[set[str], list[str]]:
             text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
             strings.append(text)
     # A name fetched with getattr is a string.
-    names.update(text for text in strings if text in GUARDED_NAMES)
+    names.update(text for text in strings if text in guarded)
     return names, strings
+
+
+def _is_private(name: str) -> bool:
+    return name.startswith("_") and not name.startswith("__")
+
+
+def _borrowed(source: str, where: str, modules: set[str]) -> set[str]:
+    """The private names of other ``cvml`` modules that a Python file imports or uses."""
+    tree = ast.parse(source)
+    module = where.removeprefix("src/").removesuffix(".py").replace("/", ".")
+    found: set[tuple[str, str]] = set()  # (module it belongs to, name)
+    aliases: dict[str, str] = {}  # local name -> the cvml module it stands for
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            package = module.split(".")[: -node.level] if node.level else []
+            origin = ".".join([*package, *([node.module] if node.module else [])])
+            if origin.split(".")[0] != "cvml":
+                continue
+            for alias in node.names:
+                if _is_private(alias.name):
+                    found.add((origin, alias.name))
+                if f"{origin}.{alias.name}" in modules:
+                    aliases[alias.asname or alias.name] = f"{origin}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "cvml":
+                    aliases[alias.asname or "cvml"] = alias.name if alias.asname else "cvml"
+
+    def stands_for(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Name):
+            return aliases.get(node.id)
+        if isinstance(node, ast.Attribute) and (owner := stands_for(node.value)):
+            return f"{owner}.{node.attr}"
+        return None
+
+    for node in ast.walk(tree):
+        match node:
+            case ast.Attribute(value=owner, attr=name):
+                pass
+            case ast.Call(
+                func=ast.Name(id="getattr"), args=[owner, ast.Constant(value=str(name)), *_]
+            ):
+                pass
+            case _:
+                continue
+        target = stands_for(owner)
+        if target in modules and _is_private(name):
+            found.add((target, name))
+    if where == _PANEL:
+        found.discard(("cvml.data.calendar", "_read_columns"))
+    return {name for origin, name in found if origin != module}
 
 
 def _trespasses(repository: Path) -> list[str]:
     """Every use in ``src/`` and ``scripts/`` of what that file may not touch."""
-    found = []
+    modules: set[str] = set()
+    defined: dict[str, set[str]] = {}
+    for path in (repository / "src").rglob("*.py"):
+        parts = path.relative_to(repository / "src").with_suffix("").parts
+        modules.add(".".join(parts).removesuffix(".__init__"))
+        for node in ast.parse(path.read_text()).body:
+            if isinstance(node, ast.FunctionDef) and _RAW_PATH.fullmatch(node.name):
+                defined.setdefault(node.name, set()).add(path.relative_to(repository).as_posix())
+    guarded = {**defined, **GUARDED_NAMES}
+
+    found: set[str] = set()
     for path in sorted((repository / "src").rglob("*")) + sorted(
         (repository / "scripts").rglob("*")
     ):
@@ -358,21 +446,24 @@ def _trespasses(repository: Path) -> list[str]:
         source = path.read_text(errors="replace")
         first = source.split("\n", 1)[0]
         if path.suffix == ".py" or (first.startswith("#!") and "python" in first):
-            names, strings = _used(source)
+            names, strings = _used(source, guarded)
+            borrowed = _borrowed(source, where, modules)
         else:
-            names = {name for name in GUARDED_NAMES if name in source}
+            names = {name for name in guarded if name in source}
             strings = [source]
-        found += [
+            borrowed = set(_PRIVATE_IMPORT.findall(source))
+        found.update(f"{where}: {name}" for name in borrowed)
+        found.update(
             f"{where}: {name}"
-            for name, allowed in GUARDED_NAMES.items()
+            for name, allowed in guarded.items()
             if name in names and where not in allowed
-        ]
-        found += [
+        )
+        found.update(
             f"{where}: {part}"
             for part, allowed in GUARDED_FILES.items()
             if where not in allowed and any(part in text for text in strings)
-        ]
-    return found
+        )
+    return sorted(found)
 
 
 def test_C20_only_the_named_modules_reach_the_raw_data() -> None:
@@ -410,21 +501,62 @@ def test_C20_only_the_named_modules_reach_the_raw_data() -> None:
             "p = 'mmn_price_based_signals_2026.parquet'",
             "mmn_price_based",
         ),
+        # Private names stay private.
+        ("src/cvml/models/protocol.py", "from cvml.data.daily import _read_days", "_read_days"),
+        ("src/cvml/models/new.py", "from cvml.data import daily\ndaily._read_days", "_read_days"),
+        ("src/cvml/models/new.py", "import cvml.data.daily as d\nd._read_days", "_read_days"),
+        ("src/cvml/models/new.py", "import cvml.data.daily\ncvml.data.daily._ENDS", "_ENDS"),
+        ("src/cvml/models/new.py", "from ..data import daily\ndaily._wanted", "_wanted"),
+        ("src/cvml/models/new.py", "from ..data.daily import _ends_of", "_ends_of"),
+        ("scripts/new.py", "from cvml import data\ngetattr(data.daily, '_wanted')", "_wanted"),
+        ("scripts/run", "#!/bin/sh\npython -c 'from cvml.data.daily import _wanted'", "_wanted"),
+        ("src/cvml/data/panel.py", "from cvml.data.calendar import _join_next", "_join_next"),
+        ("src/cvml/data/panel.py", "from cvml.data import calendar\ncalendar._keyed", "_keyed"),
+        ("src/cvml/data/daily.py", "from cvml.data.calendar import _keyed", "_keyed"),
+        # Only the named modules find the raw folder.
+        (
+            "src/cvml/models/protocol.py",
+            "from cvml.data.daily import raw_daily_path",
+            "raw_daily_path",
+        ),
+        ("src/cvml/models/new.py", "stock_path()", "stock_path"),
+        ("scripts/new.py", 'default_dir().rglob("*.parquet")', "default_dir"),
+        ("src/cvml/data/panel.py", "from cvml.data.manifest import load_manifest", "load_manifest"),
     ],
 )
 def test_C20_a_guarded_use_elsewhere_is_found(
     tmp_path: Path, where: str, code: str, what: str
 ) -> None:
+    _plant(tmp_path, where, code)
+    assert f"{where}: {what}" in _trespasses(tmp_path)
+
+
+def _plant(repository: Path, where: str, code: str) -> None:
+    """Copy the sources to ``repository`` and add ``code`` to the file ``where``."""
     for folder in ("src", "scripts"):
         shutil.copytree(
             REPOSITORY / folder,
-            tmp_path / folder,
+            repository / folder,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-    target = tmp_path / where
+    target = repository / where
     before = target.read_text() if target.exists() else ""
     target.write_text(f"{before}\n{code}\n" if before else f"{code}\n")
-    assert f"{where}: {what}" in _trespasses(tmp_path)
+
+
+@pytest.mark.parametrize("name", OPENERS)
+def test_C20_no_other_module_opens_a_data_file(tmp_path: Path, name: str) -> None:
+    where = "src/cvml/models/new.py"
+    _plant(tmp_path, where, f"import polars as pl\npl.{name}(path)")
+    assert _trespasses(tmp_path) == [f"{where}: {name}"]
+
+
+def test_C20_a_new_raw_path_stays_in_its_module(tmp_path: Path) -> None:
+    _plant(tmp_path, "src/cvml/data/equity.py", "def raw_extra_path():\n    return None")
+    assert _trespasses(tmp_path) == []
+    other = tmp_path / "src/cvml/models/new.py"
+    other.write_text("from cvml.data.equity import raw_extra_path\n")
+    assert _trespasses(tmp_path) == ["src/cvml/models/new.py: raw_extra_path"]
 
 
 def _developing_to(year: int, month: int):

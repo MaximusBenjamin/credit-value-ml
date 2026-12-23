@@ -160,8 +160,11 @@ def test_C19_spreads_join_both_ends_and_missing_stays_missing(files, closed_hold
     closed_holdout.write_text(_complete_record())
     result = daily.period_spreads(table, path)
     assert_frame_equal(result.select("cusip", "date"), table.select("cusip", "date"))
-    # The artificial panel's own spread is the daily spread on dt_e.
-    assert result["cs_e"].cast(pl.Float32).to_list() == pytest.approx(table["cs"].to_list())
+    # The artificial panel's own spread is the daily spread on dt_e. The panel was built with
+    # the holdout closed, so it holds spreads of development months only.
+    development = table["month"] <= load_config().periods.development.last.index
+    ours = result.filter(development)["cs_e"].cast(pl.Float32).to_list()
+    assert ours == pytest.approx(table.filter(development)["cs"].to_list())
     assert result.select(VALUE_COLUMNS).null_count().sum_horizontal().item() == 0
 
     later = result.filter(pl.col("dt_e") > date(2019, 6, 1)).row(0, named=True)
