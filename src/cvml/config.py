@@ -73,6 +73,12 @@ class Protocol:
 class Models:
     net_seeds_per_assignment: int
     tuning_trials: int
+    retune_months: tuple[int, ...]
+    score_lags: tuple[int, ...]
+    shared_trials: int
+    repeat_dates: tuple[Month, ...]
+    fixed_score_months: tuple[Month, ...]
+    huber_k: float
 
 
 @dataclass(frozen=True)

@@ -60,6 +60,17 @@ def test_study_file_holds_the_planned_settings() -> None:
     assert config.protocol.half_life_months == 3.0
     assert config.models.net_seeds_per_assignment == 2
     assert config.models.tuning_trials == 100
+    assert config.models.retune_months == (1, 7)
+    assert config.models.score_lags == (1, 3, 5)
+    assert config.models.shared_trials == 25
+    assert config.models.repeat_dates == tuple(
+        Month(year, month)
+        for year, month in ((2008, 1), (2009, 1), (2010, 7), (2013, 1), (2015, 1), (2018, 7))
+    )
+    assert config.models.fixed_score_months == tuple(
+        Month(year, month) for year in (2005, 2006, 2007) for month in (6, 12)
+    )
+    assert config.models.huber_k == 1.345
     assert config.statistics.hac_lags == 12
     assert config.statistics.bootstrap_draws == 10_000
     assert config.statistics.bootstrap_mean_block_months == 12
