@@ -266,6 +266,7 @@ def convexity_check(
     days = _read_days(path, candidates.unique(), inputs).drop_nulls()
     days = days.filter(
         (month_index("day") <= development_end)
+        & ~returns_locked(month_index("day"), config)
         & (pl.col("bond_maturity") > 0)
         & (pl.col("mod_dur") > 0)
     )

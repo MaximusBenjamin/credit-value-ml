@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import date, datetime
 from functools import cache
 from pathlib import Path
@@ -9,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
-from cvml.config import Month, load_config
+from cvml.config import DEFAULT_PATH, Month, load_config
 from cvml.data import calendar, daily, panel
 from cvml.synthetic import SyntheticSettings, generate
 
@@ -23,6 +25,18 @@ def closed_holdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     record = tmp_path / "HOLDOUT_OPENED.json"
     monkeypatch.setattr(calendar, "HOLDOUT_RECORD", record)
     return record
+
+
+def _complete_record() -> str:
+    """A record that opens the holdout, matching the settings as they are."""
+    return json.dumps(
+        {
+            "commit": "test",
+            "opened_at": "2026-12-23T00:00:00+00:00",
+            "approved_by": "test",
+            "settings_hash": hashlib.sha256(DEFAULT_PATH.read_bytes()).hexdigest(),
+        }
+    )
 
 
 @cache
@@ -134,7 +148,7 @@ def test_C17_never_negative_or_missing_and_order_free(rows, random) -> None:
 
 def test_C19_spreads_join_both_ends_and_missing_stays_missing(files, closed_holdout) -> None:
     table, path = files
-    closed_holdout.write_text("{}")
+    closed_holdout.write_text(_complete_record())
     result = daily.period_spreads(table, path)
     assert_frame_equal(result.select("cusip", "date"), table.select("cusip", "date"))
     # The artificial panel's own spread is the daily spread on dt_e.
