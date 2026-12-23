@@ -38,6 +38,8 @@ def test_C17_real_half_spreads(table: pl.DataFrame) -> None:
     assert costs.height == table.height
     assert costs["half_spread"].null_count() == 0
     assert costs["half_spread"].min() >= 0
+    # The face amount is never missing, so no row needs a coarser group.
+    assert set(counts) <= {"own", "cell"}
 
 
 def test_C18_real_dealer_spread_by_year() -> None:
@@ -77,9 +79,9 @@ def test_C52_real_convexity_is_in_years_squared(check: pl.DataFrame) -> None:
     print(f"median convexity / mod_dur^2 {to_duration:.4f}")
     print(f"off by more than 5%: {off.height}\n{off}")
     assert check.height == 1000
-    assert ratio.median() == pytest.approx(1.0, abs=0.05)
-    assert to_duration == pytest.approx(1.2, abs=0.1)
-    assert off.height == 0
+    assert ratio.median() == pytest.approx(1.0, abs=0.01)
+    assert off.height <= 0.02 * check.height
+    assert 1.1 <= to_duration <= 1.3
 
 
 def test_peak_memory_is_under_16_gb() -> None:

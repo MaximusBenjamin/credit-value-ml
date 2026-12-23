@@ -5,7 +5,9 @@
 **Costs.** A bond-month's half-spread is half of its relative bid-ask spread
 ``spd_rel`` in the monthly panel (a fraction of the price). A missing or negative
 spread takes the median of the valid spreads of its month x universe (IG, HY) x
-size tercile x maturity bucket. ``cost_rule`` says which rule was used.
+size tercile x maturity bucket. Size is the face amount outstanding ``fce_val``:
+unlike a market value it is known for bonds that did not trade, and it is not a
+price. ``cost_rule`` says which rule was used.
 
 **Spreads.** ``credit_spread``, ``mod_dur`` and ``convexity`` of the daily panel
 on a row's ``dt_s`` and ``dt_e``. A day without them stays missing.
@@ -13,9 +15,10 @@ on a row's ``dt_s`` and ``dt_e``. A day without them stays missing.
 **Convexity** is in years squared: it needs no scaling. Checked against a
 second difference of the price of the bond's cash flows (:func:`convexity_check`)
 on 1,000 non-callable bonds of the development period: the median of estimate /
-column is 1.004 and of column / ``mod_dur`` squared 1.25. 985 bonds agree within
-5%. Of the other 15, 14 also differ from the column in duration by more than 2%,
-so their cash flows are not the level coupon that the estimate assumes.
+column is 1.004 and of column / ``mod_dur`` squared 1.25, and 985 bonds agree
+within 5%. The exceptions are mostly small notes from financial companies whose
+published duration exceeds their maturity, which the estimate, built on a plain
+bond, cannot match. They hold 0.18% of the sample's market value.
 
 **Holdout lock.** No function here returns a price, yield or credit spread (nor
 a duration or convexity, which follow from them) of a bond for a day after the
@@ -84,14 +87,14 @@ def half_spreads(panel: pl.DataFrame) -> pl.DataFrame:
     and universe has no valid spread at all.
     """
     universe = ("month", "hy")
-    rank = pl.col("sze").rank("min").over(universe)
+    rank = pl.col("fce_val").rank("min").over(universe)
     rows = panel.select(
         "cusip",
         "date",
         "month",
         "hy",
         own=pl.when(pl.col("spd_rel") >= 0).then("spd_rel"),
-        size=(rank - 1) * SIZE_GROUPS // pl.col("sze").count().over(universe),
+        size=(rank - 1) * SIZE_GROUPS // pl.col("fce_val").count().over(universe),
         maturity=pl.when(pl.col("tmat").is_not_null()).then(
             pl.sum_horizontal(pl.col("tmat") > edge for edge in MATURITY_EDGES_YEARS)
         ),

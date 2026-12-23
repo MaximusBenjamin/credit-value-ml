@@ -60,41 +60,50 @@ def files(tmp_path_factory: pytest.TempPathFactory) -> tuple[pl.DataFrame, Path]
 
 
 def _cost_rows(*rows: tuple[str, float | None, float | None, float, bool]) -> pl.DataFrame:
-    """Panel rows of one month from (cusip, spd_rel, sze, tmat, hy)."""
+    """Panel rows of one month from (cusip, spd_rel, fce_val, tmat, hy).
+
+    ``sze``, the market value, runs the other way, so that using it would show.
+    """
     return pl.DataFrame(
         rows,
         schema={
             "cusip": pl.String,
             "spd_rel": pl.Float64,
-            "sze": pl.Float64,
+            "fce_val": pl.Int64,
             "tmat": pl.Float64,
             "hy": pl.Boolean,
         },
         orient="row",
-    ).with_columns(date=pl.lit(datetime(2010, 1, 31)), month=pl.lit(2010 * 12 + 1))
+    ).with_columns(
+        sze=(100_000 - pl.col("fce_val")).cast(pl.Float64),
+        date=pl.lit(datetime(2010, 1, 31)),
+        month=pl.lit(2010 * 12 + 1),
+    )
 
 
 def test_C17_costs_and_fallback() -> None:
     rows = _cost_rows(
         # Sizes 1-9 make three terciles of three; all but the last row mature within 5 years.
-        ("a", 0.004, 1.0, 2.0, False),
-        ("b", None, 2.0, 2.0, False),
-        ("c", 0.008, 3.0, 2.0, False),
-        ("d", -0.5, 4.0, 2.0, False),
-        ("e", 0.010, 5.0, 2.0, False),
-        ("f", 3.0, 6.0, 2.0, False),
-        ("g", 0.0, 7.0, 2.0, False),
+        ("a", 0.004, 100, 2.0, False),
+        ("b", None, 200, 2.0, False),
+        ("c", 0.008, 300, 2.0, False),
+        ("d", -0.5, 400, 2.0, False),
+        ("e", 0.010, 500, 2.0, False),
+        ("f", 3.0, 600, 2.0, False),
+        ("g", 0.0, 700, 2.0, False),
         # No valid spread in its cell (large, long): the maturity bucket across sizes.
-        ("h", None, 8.0, 20.0, False),
-        ("i", 0.020, 0.5, 20.0, False),
-        # No size.
+        ("h", None, 800, 20.0, False),
+        ("i", 0.020, 50, 20.0, False),
+        # No face amount (the real panel always has one).
         ("j", None, None, 2.0, False),
         # Nothing at this maturity: the month and universe.
         ("k", None, None, 7.0, False),
         # Another universe is not mixed in.
-        ("z", 0.5, 1.0, 2.0, True),
-        ("y", -1.0, 2.0, 30.0, True),
+        ("z", 0.5, 100, 2.0, True),
+        ("y", -1.0, 200, 30.0, True),
     )
+    # A bond that did not trade has no market value: it still gets its full group.
+    rows = rows.with_columns(sze=pl.when(pl.col("cusip") != "b").then("sze"))
     result = daily.half_spreads(rows)
     half = dict(zip(result["cusip"], result["half_spread"], strict=True))
     rule = dict(zip(result["cusip"], result["cost_rule"], strict=True))
@@ -115,13 +124,13 @@ def test_C17_costs_and_fallback() -> None:
 
 def test_C17_a_month_without_any_spread_raises() -> None:
     with pytest.raises(ValueError, match="without any valid spread"):
-        daily.half_spreads(_cost_rows(("a", None, 1.0, 2.0, False)))
+        daily.half_spreads(_cost_rows(("a", None, 100, 2.0, False)))
 
 
 _spread = st.one_of(st.none(), st.floats(-2, 2, allow_nan=False))
 _row = st.tuples(
     _spread,
-    st.one_of(st.none(), st.floats(0.1, 1e4)),
+    st.one_of(st.none(), st.integers(1, 10_000)),
     st.floats(1, 100),
     st.booleans(),
 )
@@ -131,7 +140,7 @@ _row = st.tuples(
 @given(st.lists(_row, max_size=30), st.randoms(use_true_random=False))
 def test_C17_never_negative_or_missing_and_order_free(rows, random) -> None:
     # One valid spread per universe, so that every row can be priced.
-    rows = [*rows, (0.01, 1.0, 2.0, False), (0.01, 1.0, 2.0, True)]
+    rows = [*rows, (0.01, 100, 2.0, False), (0.01, 100, 2.0, True)]
     table = _cost_rows(*((f"c{i:03d}", *row) for i, row in enumerate(rows)))
     result = daily.half_spreads(table)
     assert result["half_spread"].null_count() == 0
