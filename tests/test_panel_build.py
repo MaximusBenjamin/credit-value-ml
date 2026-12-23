@@ -1,4 +1,6 @@
+import json
 import logging
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -35,6 +37,18 @@ def _raw() -> pl.DataFrame:
         default_rate_ig=0.2,
     )
     return generate(world, seed=4).panel
+
+
+def _record() -> str:
+    """A complete holdout record for the current settings."""
+    return json.dumps(
+        {
+            "commit": "0" * 40,
+            "opened_at": "2030-01-01T00:00:00+00:00",
+            "approved_by": "test",
+            "settings_hash": calendar.settings_hash(),
+        }
+    )
 
 
 def _write(table: pl.DataFrame, folder: Path, name: str = "panel.parquet") -> Path:
@@ -158,9 +172,49 @@ def test_C20_holdout_returns_are_not_in_the_table(tmp_path: Path) -> None:
 
 
 def test_C20_the_record_opens_the_table(tmp_path: Path, closed_holdout: Path) -> None:
-    closed_holdout.write_text("{}")
+    closed_holdout.write_text(_record())
     table = _build(_raw(), tmp_path)
     assert table["ret_vw"].null_count() == 0
+
+
+def test_C20_an_empty_record_opens_nothing(tmp_path: Path, closed_holdout: Path) -> None:
+    path = _write(_raw(), tmp_path)
+    derived = tmp_path / "derived"
+    closed_holdout.write_text("{}")
+    with pytest.raises(calendar.HoldoutRecordError):
+        panel.build_panel(path)
+    with pytest.raises(calendar.HoldoutRecordError):
+        panel.load_panel(path, derived, commit="c1")
+    assert not derived.exists()
+
+
+def test_C20_mcap_e_of_holdout_months_is_locked(tmp_path: Path, closed_holdout: Path) -> None:
+    raw = _raw()
+    assert raw["mcap_e"].null_count() == 0
+    table = _build(raw, tmp_path)
+    late = table.filter(pl.col("month") > DEVELOPMENT_END)
+    assert late.height > 0 and late["mcap_e"].null_count() == late.height
+    december = table.filter(month=DEVELOPMENT_END)
+    assert december.height > 0 and december["mcap_e"].null_count() == 0
+    assert table.filter(pl.col("month") <= DEVELOPMENT_END)["mcap_e"].null_count() == 0
+    # It is not a return column, so next month's row does not carry it.
+    assert "mcap_e" not in calendar.RETURN_COLUMNS
+    assert "next_mcap_e" not in calendar.forward_returns(table).columns
+
+    closed_holdout.write_text(_record())
+    assert _build(raw, tmp_path)["mcap_e"].null_count() == 0
+
+
+def test_C20_settings_cannot_unlock_the_table(tmp_path: Path) -> None:
+    periods = CONFIG.periods
+    development = replace(periods.development, last=Month(2019, 12))
+    config = replace(CONFIG, periods=replace(periods, development=development))
+    path = _write(_raw(), tmp_path)
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        panel.build_panel(path, config)
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        panel.load_panel(path, tmp_path / "derived", commit="c1", config=config)
+    assert not (tmp_path / "derived").exists()
 
 
 def test_load_panel_writes_a_checkpoint_and_reads_it(tmp_path: Path) -> None:
@@ -192,7 +246,7 @@ def test_load_panel_keys_on_commit_input_and_holdout(tmp_path: Path, closed_hold
     panel.load_panel(_write(_raw().head(50), tmp_path, "other.parquet"), derived, commit="c1")
     assert units() == 3
 
-    closed_holdout.write_text("{}")
+    closed_holdout.write_text(_record())
     opened = panel.load_panel(path, derived, commit="c1")
     assert units() == 4
     assert opened["ret_vw"].null_count() == 0

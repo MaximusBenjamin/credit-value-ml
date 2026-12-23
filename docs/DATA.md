@@ -77,7 +77,8 @@ One row per `cusip` and `date`.
 | `md_dur` | modified duration, years |
 | `tmat`, `age` | years to maturity and years since issue |
 | `fce_val` | amount outstanding at face value, **thousand** dollars |
-| `sze` | market value, **million** dollars |
+| `sze` | market value at the `sig_dt` price, **million** dollars |
+| `mcap_e` | market value at the `dt_e` price, **million** dollars: the portfolio weight. Held back after the development period, like returns |
 | `spc_rat`, `mdc_rat` | 1 investment grade, 11 not (S&P and Moody's). Rating notches are not published |
 | `call`, `144a` | 1 if callable; 1 if a Rule 144A bond |
 | `ff17num` | industry, Fama-French 17 groups; 16 is financials |

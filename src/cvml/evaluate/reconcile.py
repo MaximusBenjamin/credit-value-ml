@@ -1,0 +1,280 @@
+"""Rebuild the publisher's value factors from the bond panel (test cases C40-C42).
+
+For each signal and formation month ``t``, the bonds that have the signal are cut
+into deciles at its percentiles. The factor of month ``t + 1`` is the
+value-weighted return of the top decile minus that of the bottom decile. The
+weight is ``mcap_e`` of row ``t``: the market value at the price of ``dt_e``, where
+the return starts. A bond without a return in month ``t + 1`` is left out after
+the cuts are set, so the cuts use only what is known at ``t``.
+
+Four deliberate mistakes are built beside it, to show that the limits catch them:
+the return of month ``t`` itself, the return of month ``t + 2``, equal weights and
+``sze`` as the weight, which is the market value at the signal date.
+
+Run as ``python -m cvml.evaluate.reconcile``. It writes ``reconciliation.csv``,
+below ``$CVML_OUT/results`` in a job and into ``results/`` otherwise, and exits
+non-zero unless the rebuild passes and every mistake fails.
+"""
+
+import logging
+import os
+import sys
+from pathlib import Path
+
+import polars as pl
+
+from cvml.data.calendar import account, month_index, published_signal_returns
+from cvml.data.manifest import default_dir, load_manifest
+
+__all__ = [
+    "CORRECT",
+    "MISTAKES",
+    "RETURN_TYPES",
+    "SIGNALS",
+    "as_expected",
+    "load_published",
+    "long_short",
+    "reconcile",
+    "variant_bonds",
+]
+
+SIGNALS = ("val_hz", "val_ipr", "cs")
+# The publisher's return types: over the risk-free rate, and duration-adjusted.
+RETURN_TYPES = ("exc", "dur")
+DECILES = 10
+
+# The limits of test cases C40 and C41. Gaps and differences are monthly decimals.
+EXPECTED_MONTHS = 279
+MIN_CORRELATION = 0.999
+MAX_MEAN_GAP = 0.00015
+# The largest difference in any month: the publisher's series itself, up to rounding.
+MAX_DIFFERENCE = 1e-6
+
+CORRECT = "as_published"
+SAME_MONTH = "same_month"
+ONE_MONTH_LATE = "one_month_late"
+EQUAL_WEIGHTS = "equal_weights"
+SIGNAL_DAY_WEIGHT = "signal_day_weight"
+MISTAKES = (SAME_MONTH, ONE_MONTH_LATE, EQUAL_WEIGHTS, SIGNAL_DAY_WEIGHT)
+
+_FACTOR_FILE = "single_sort_extended_2026.parquet"
+_REPOSITORY = Path(__file__).resolve().parents[3]
+_log = logging.getLogger(__name__)
+
+
+def load_published(path: Path | None = None) -> pl.DataFrame:
+    """The publisher's decile long-short returns for :data:`SIGNALS`.
+
+    Columns ``month`` (the month the return is earned), ``signal``,
+    ``return_type`` and ``published``. All bonds, value-weighted.
+    """
+    path = path or default_dir() / load_manifest()[_FACTOR_FILE].path
+    table = (
+        pl.scan_parquet(path)
+        .filter(
+            pl.col("factor").cast(pl.String).is_in(SIGNALS),
+            pl.col("return_type").cast(pl.String).is_in(RETURN_TYPES),
+            pl.col("rating_type").cast(pl.String) == "all",
+            pl.col("leg").cast(pl.String) == "ls",
+            pl.col("weighting").cast(pl.String) == "vw",
+            pl.col("num_portfolios") == DECILES,
+        )
+        .select(
+            month=month_index("date"),
+            signal=pl.col("factor").cast(pl.String),
+            return_type=pl.col("return_type").cast(pl.String),
+            published=pl.col("return").fill_nan(None),
+        )
+        .collect()
+    )
+    repeated = table.height - table.select("month", "signal", "return_type").n_unique()
+    if repeated:
+        raise ValueError(f"{path}: {repeated} rows repeat a factor month")
+    return table.sort("signal", "return_type", "month")
+
+
+def variant_bonds(panel: pl.DataFrame, variant: str) -> pl.DataFrame:
+    """One row per bond and formation month, with the return the variant gives it.
+
+    ``panel`` is the output of ``published_signal_returns``. Adds ``return_month``,
+    ``weight`` and the returns ``exc`` and ``dur``, null where there is none.
+    """
+    if variant not in (CORRECT, *MISTAKES):
+        raise ValueError(f"unknown variant: {variant}")
+    returns = panel.select(
+        "cusip",
+        "month",
+        exc=pl.col("next_ret_vw") - pl.col("next_rfret"),
+        dur=pl.col("next_ret_vw") - pl.col("next_tret"),
+    )
+    # A row holds the return of month + 1. Re-keying it moves that return to another signal.
+    shift = {SAME_MONTH: 1, ONE_MONTH_LATE: -1}.get(variant, 0)
+    moved = returns.with_columns(month=pl.col("month") + shift)
+    bonds = panel.drop("next_ret_vw", "next_tret", "next_rfret").join(
+        moved, on=["cusip", "month"], how="left", validate="1:1", maintain_order="left"
+    )
+    account(f"{variant}: returns", panel.height, bonds.height)
+    weight = {
+        EQUAL_WEIGHTS: pl.lit(1.0),
+        SIGNAL_DAY_WEIGHT: pl.col("sze").cast(pl.Float64),
+    }.get(variant, pl.col("mcap_e").cast(pl.Float64))
+    return bonds.with_columns(return_month=pl.col("month") + 1 - shift, weight=weight)
+
+
+def long_short(bonds: pl.DataFrame, signal: str) -> pl.DataFrame:
+    """Top-minus-bottom decile returns of one signal, one row per return month.
+
+    ``bonds`` has ``month``, ``return_month``, ``weight``, ``exc``, ``dur`` and the
+    signal. The cuts of a month are the 10th and 90th percentiles of the signal,
+    interpolated linearly, over every bond that has it: the bottom decile is at or
+    below the first and the top decile above the second. Columns ``month`` (the
+    return month), ``return_type`` and ``ours``.
+    """
+    ranked = bonds.filter(pl.col(signal).is_not_null())
+    low = pl.col(signal).quantile(1 / DECILES, "linear").over("month")
+    high = pl.col(signal).quantile(1 - 1 / DECILES, "linear").over("month")
+    sided = ranked.with_columns(
+        side=pl.when(pl.col(signal) > high)
+        .then(pl.lit("top"))
+        .when(pl.col(signal) <= low)
+        .then(pl.lit("bottom"))
+    )
+    extreme = sided.filter(pl.col("side").is_not_null())
+    weighted = extreme.filter(pl.col("weight") > 0)
+    held = weighted.filter(pl.col("exc").is_not_null() & pl.col("dur").is_not_null())
+    account(
+        f"sort on {signal}",
+        bonds.height,
+        held.height,
+        {
+            "no_signal": bonds.height - ranked.height,
+            "middle_deciles": ranked.height - extreme.height,
+            "no_weight": extreme.height - weighted.height,
+            "no_return": weighted.height - held.height,
+        },
+    )
+    weight = pl.col("weight")
+    legs = held.group_by("return_month", "side").agg(
+        (pl.col(name) * weight).sum() / weight.sum() for name in RETURN_TYPES
+    )
+    both = legs.filter(side="top").join(
+        legs.filter(side="bottom"), on="return_month", suffix="_bottom", validate="1:1"
+    )
+    return (
+        both.select(
+            month="return_month",
+            **{name: pl.col(name) - pl.col(f"{name}_bottom") for name in RETURN_TYPES},
+        )
+        .unpivot(index="month", variable_name="return_type", value_name="ours")
+        .sort("return_type", "month")
+    )
+
+
+def reconcile(panel: pl.DataFrame, published: pl.DataFrame) -> pl.DataFrame:
+    """Compare every variant with the published series, one row per comparison.
+
+    Each row is held over the months that both series have. ``mean_gap`` is ours
+    minus the publisher's and ``max_difference`` the largest absolute difference of
+    any month. ``passes`` needs all of the month count, the correlation, the mean
+    gap and the largest difference.
+    """
+    rows = []
+    for variant in (CORRECT, *MISTAKES):
+        bonds = variant_bonds(panel, variant)
+        for signal in SIGNALS:
+            ours = long_short(bonds, signal)
+            for return_type in RETURN_TYPES:
+                mine = ours.filter(return_type=return_type).select("month", "ours")
+                theirs = published.filter(
+                    (pl.col("signal") == signal) & (pl.col("return_type") == return_type)
+                ).select("month", "published")
+                both = mine.join(theirs, on="month", validate="1:1").drop_nulls()
+                account(
+                    f"{variant} {signal} {return_type}: match published months",
+                    mine.height,
+                    both.height,
+                    {"not_published": mine.height - both.height},
+                )
+                stats = both.select(
+                    months=pl.len(),
+                    first=pl.col("month").min(),
+                    last=pl.col("month").max(),
+                    correlation=pl.corr("ours", "published"),
+                    mean_ours=pl.col("ours").mean(),
+                    mean_published=pl.col("published").mean(),
+                    max_difference=(pl.col("ours") - pl.col("published")).abs().max(),
+                ).row(0, named=True)
+                rows.append(
+                    {
+                        "signal": signal,
+                        "return_type": return_type,
+                        "variant": variant,
+                        "months": stats["months"],
+                        "first_month": _month_name(stats["first"]),
+                        "last_month": _month_name(stats["last"]),
+                        "correlation": stats["correlation"],
+                        "mean_ours": stats["mean_ours"],
+                        "mean_published": stats["mean_published"],
+                        "max_difference": stats["max_difference"],
+                    }
+                )
+    gap = pl.col("mean_ours") - pl.col("mean_published")
+    return (
+        pl.DataFrame(rows)
+        .with_columns(
+            mean_gap=gap,
+            correlation_ok=(pl.col("correlation") >= MIN_CORRELATION).fill_null(False),
+            gap_ok=(gap.abs() <= MAX_MEAN_GAP).fill_null(False),
+            difference_ok=(pl.col("max_difference") <= MAX_DIFFERENCE).fill_null(False),
+        )
+        .with_columns(
+            passes=(pl.col("months") == EXPECTED_MONTHS)
+            & pl.col("correlation_ok")
+            & pl.col("gap_ok")
+            & pl.col("difference_ok")
+        )
+    )
+
+
+def as_expected(result: pl.DataFrame) -> pl.Expr:
+    """True where the rebuild passes, and where a mistake misses its limit.
+
+    The wrong weight must miss the largest difference, the one limit that sees it.
+    The other mistakes must miss the correlation or the mean gap. A different
+    number of months alone does not count as catching one.
+    """
+    caught = ~(pl.col("correlation_ok") & pl.col("gap_ok"))
+    return (
+        pl.when(pl.col("variant") == CORRECT)
+        .then(pl.col("passes"))
+        .when(pl.col("variant") == SIGNAL_DAY_WEIGHT)
+        .then(~pl.col("difference_ok"))
+        .otherwise(caught)
+    )
+
+
+def _month_name(month: int | None) -> str | None:
+    return None if month is None else f"{(month - 1) // 12}-{(month - 1) % 12 + 1:02d}"
+
+
+def _output_path() -> Path:
+    base = Path(os.environ.get("CVML_OUT") or _REPOSITORY)
+    return base / "results" / "reconciliation.csv"
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    panel = published_signal_returns(SIGNALS)
+    result = reconcile(panel, load_published())
+    path = _output_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result.write_csv(path, float_precision=8)
+    print(path.read_text(), end="")
+    failed = result.filter(~as_expected(result))
+    print(f"{result.height - failed.height} of {result.height} comparisons as expected")
+    print(f"written: {path}")
+    return 1 if failed.height else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

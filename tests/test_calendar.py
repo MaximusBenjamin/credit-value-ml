@@ -1,4 +1,9 @@
+import ast
+import hashlib
+import json
 import logging
+import shutil
+from dataclasses import replace
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -15,6 +20,7 @@ from cvml.synthetic import SyntheticSettings, generate
 
 CONFIG = load_config()
 DEVELOPMENT_END = CONFIG.periods.development.last.index
+REPOSITORY = Path(__file__).resolve().parents[1]
 PAIR = ["cusip", "month"]
 
 
@@ -24,6 +30,18 @@ def closed_holdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     record = tmp_path / "HOLDOUT_OPENED.json"
     monkeypatch.setattr(calendar, "HOLDOUT_RECORD", record)
     return record
+
+
+def _record(**changes: object) -> str:
+    """A complete holdout record for the current settings, with ``changes``."""
+    settings_file = REPOSITORY / "config" / "study.toml"
+    record = {
+        "commit": "0" * 40,
+        "opened_at": "2030-01-01T00:00:00+00:00",
+        "approved_by": "test",
+        "settings_hash": hashlib.sha256(settings_file.read_bytes()).hexdigest(),
+    }
+    return json.dumps({**record, **changes})
 
 
 def _month_end(month: int) -> datetime:
@@ -203,11 +221,240 @@ def test_C20_returns_after_development_are_locked() -> None:
 
 def test_C20_the_record_opens_the_holdout(closed_holdout: Path) -> None:
     panel = _around_holdout()
-    closed_holdout.write_text("{}")
+    closed_holdout.write_text(_record())
+    assert calendar.holdout_opened()
     result = calendar.forward_returns(panel)
     assert "locked" not in set(result["status"])
     late = result.filter(pl.col("month") >= DEVELOPMENT_END, status="next_month")
     assert late.height > 0 and late["next_ret_vw"].null_count() == 0
+
+
+def _without(key: str) -> str:
+    record = json.loads(_record())
+    del record[key]
+    return json.dumps(record)
+
+
+BAD_RECORDS = {
+    "empty_file": "",
+    "empty_object": "{}",
+    "not_json": "commit: abc",
+    "cut_short": _record()[:-5],
+    "a_list": "[1, 2]",
+    "a_string": json.dumps("opened"),
+    "no_commit": _without("commit"),
+    "no_opened_at": _without("opened_at"),
+    "no_approved_by": _without("approved_by"),
+    "no_settings_hash": _without("settings_hash"),
+    "empty_approver": _record(approved_by=""),
+    "number_as_commit": _record(commit=1),
+    "other_settings": _record(settings_hash=hashlib.sha256(b"other").hexdigest()),
+}
+
+
+@pytest.mark.parametrize("text", BAD_RECORDS.values(), ids=BAD_RECORDS.keys())
+def test_C20_a_false_record_raises_and_opens_nothing(closed_holdout: Path, text: str) -> None:
+    closed_holdout.write_text(text)
+    with pytest.raises(calendar.HoldoutRecordError):
+        calendar.holdout_opened()
+    with pytest.raises(calendar.HoldoutRecordError):
+        calendar.forward_returns(_around_holdout())
+    with pytest.raises(calendar.HoldoutRecordError):
+        calendar.returns_locked(pl.col("month"), CONFIG)
+
+
+def test_C20_a_record_that_cannot_be_read_raises(closed_holdout: Path) -> None:
+    closed_holdout.mkdir()
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot be read"):
+        calendar.holdout_opened()
+    closed_holdout.rmdir()
+    closed_holdout.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(calendar.HoldoutRecordError):
+        calendar.holdout_opened()
+
+
+def test_C20_no_record_means_closed() -> None:
+    assert not calendar.holdout_opened()
+
+
+def test_C20_a_record_stops_opening_when_the_settings_change(
+    closed_holdout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed_holdout.write_text(_record())
+    assert calendar.holdout_opened()
+    changed = tmp_path / "study.toml"
+    changed.write_bytes((REPOSITORY / "config" / "study.toml").read_bytes() + b"\n# changed\n")
+    monkeypatch.setattr(calendar, "SETTINGS_PATH", changed)
+    with pytest.raises(calendar.HoldoutRecordError, match="other settings"):
+        calendar.holdout_opened()
+
+
+# Who may touch what, as paths below the repository.
+_CALENDAR = "src/cvml/data/calendar.py"
+_PANEL = "src/cvml/data/panel.py"
+_DAILY = "src/cvml/data/daily.py"
+_RECONCILE = "src/cvml/evaluate/reconcile.py"
+_MANIFEST = "src/cvml/data/manifest.py"  # also the download script
+GUARDED_NAMES = {
+    "published_signal_returns": {_CALENDAR, _RECONCILE},
+    "_join_next": {_CALENDAR, _PANEL},
+    "_read_columns": {_CALENDAR, _PANEL},
+    "raw_panel_path": {_CALENDAR, _PANEL},
+}
+# Parts of the raw files' names and folders.
+GUARDED_FILES = {
+    "main_panel": {_CALENDAR, _PANEL, _MANIFEST},
+    "monthly_main": {_CALENDAR, _PANEL, _MANIFEST},
+    "daily_panel": {_DAILY, _MANIFEST},
+    # Other files with bond returns of every month: nothing reads them.
+    "returns_alt": {_MANIFEST},
+    "mmn_price_based": {_MANIFEST},
+}
+
+
+def _used(source: str) -> tuple[set[str], list[str]]:
+    """The names a Python file refers to, and its strings other than docstrings."""
+    tree = ast.parse(source)
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+    }
+    names: set[str] = set()
+    strings: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.ImportFrom):
+            imported = {alias.name for alias in node.names}
+            names.update(imported)
+            if "*" in imported and (node.module or "").endswith("calendar"):
+                names.update(GUARDED_NAMES)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (str, bytes))
+            and id(node) not in docstrings
+        ):
+            text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+            strings.append(text)
+    # A name fetched with getattr is a string.
+    names.update(text for text in strings if text in GUARDED_NAMES)
+    return names, strings
+
+
+def _trespasses(repository: Path) -> list[str]:
+    """Every use in ``src/`` and ``scripts/`` of what that file may not touch."""
+    found = []
+    for path in sorted((repository / "src").rglob("*")) + sorted(
+        (repository / "scripts").rglob("*")
+    ):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        where = path.relative_to(repository).as_posix()
+        source = path.read_text(errors="replace")
+        first = source.split("\n", 1)[0]
+        if path.suffix == ".py" or (first.startswith("#!") and "python" in first):
+            names, strings = _used(source)
+        else:
+            names = {name for name in GUARDED_NAMES if name in source}
+            strings = [source]
+        found += [
+            f"{where}: {name}"
+            for name, allowed in GUARDED_NAMES.items()
+            if name in names and where not in allowed
+        ]
+        found += [
+            f"{where}: {part}"
+            for part, allowed in GUARDED_FILES.items()
+            if where not in allowed and any(part in text for text in strings)
+        ]
+    return found
+
+
+def test_C20_only_the_named_modules_reach_the_raw_data() -> None:
+    assert _trespasses(REPOSITORY) == []
+
+
+@pytest.mark.parametrize(
+    ("where", "code", "what"),
+    [
+        (
+            "src/cvml/models/protocol.py",
+            "from cvml.data.calendar import published_signal_returns",
+            "published_signal_returns",
+        ),
+        (
+            "src/cvml/models/new.py",
+            "from cvml.data import calendar\ncalendar.published_signal_returns('cs')",
+            "published_signal_returns",
+        ),
+        (
+            "src/cvml/models/new.py",
+            "from cvml.data import calendar\ngetattr(calendar, 'published_signal_returns')",
+            "published_signal_returns",
+        ),
+        ("src/cvml/models/new.py", "from cvml.data.calendar import *", "published_signal_returns"),
+        ("scripts/new.py", "from cvml.data.calendar import _join_next", "_join_next"),
+        ("src/cvml/evaluate/reconcile.py", "x = calendar._read_columns", "_read_columns"),
+        ("src/cvml/data/daily.py", "path = raw_panel_path()", "raw_panel_path"),
+        ("scripts/run", "#!/bin/sh\ncat data/raw/main_panel_2026.parquet", "main_panel"),
+        ("scripts/new.py", "p = f'{root}/monthly_main/x.parquet'", "monthly_main"),
+        ("src/cvml/data/panel.py", "p = 'stage1_daily_panel_2026.parquet'", "daily_panel"),
+        ("src/cvml/data/panel.py", "p = 'returns_alt_2026.parquet'", "returns_alt"),
+        (
+            "src/cvml/data/calendar.py",
+            "p = 'mmn_price_based_signals_2026.parquet'",
+            "mmn_price_based",
+        ),
+    ],
+)
+def test_C20_a_guarded_use_elsewhere_is_found(
+    tmp_path: Path, where: str, code: str, what: str
+) -> None:
+    for folder in ("src", "scripts"):
+        shutil.copytree(
+            REPOSITORY / folder,
+            tmp_path / folder,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    target = tmp_path / where
+    before = target.read_text() if target.exists() else ""
+    target.write_text(f"{before}\n{code}\n" if before else f"{code}\n")
+    assert f"{where}: {what}" in _trespasses(tmp_path)
+
+
+def _developing_to(year: int, month: int):
+    """The study settings with the development period ending in another month."""
+    periods = CONFIG.periods
+    development = replace(periods.development, last=Month(year, month))
+    return replace(CONFIG, periods=replace(periods, development=development))
+
+
+@pytest.mark.parametrize("last", [(2019, 1), (2019, 12)], ids=["one_month", "one_year"])
+def test_C20_settings_cannot_move_the_lock_later(last: tuple[int, int]) -> None:
+    config = _developing_to(*last)
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        calendar.returns_locked(pl.col("month"), config)
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        calendar.forward_returns(_around_holdout(), config)
+
+
+def test_C20_settings_may_lock_earlier() -> None:
+    result = calendar.forward_returns(_around_holdout(), _developing_to(2018, 6))
+    june = 2018 * 12 + 6
+    assert set(result.filter(pl.col("month") >= june)["status"]) == {"locked"}
+    assert "locked" not in set(result.filter(pl.col("month") < june)["status"])
+    assert result.filter(pl.col("month") >= june)["next_ret_vw"].is_null().all()
+
+
+def test_C20_an_opened_holdout_serves_any_settings(closed_holdout: Path) -> None:
+    closed_holdout.write_text(_record())
+    result = calendar.forward_returns(_around_holdout(), _developing_to(2019, 12))
+    assert "locked" not in set(result["status"])
 
 
 def test_C20_the_record_is_the_one_under_results() -> None:
@@ -242,6 +489,7 @@ def test_C20_published_signal_returns_cover_the_whole_period(tmp_path: Path) -> 
         "date",
         "month",
         "sze",
+        "mcap_e",
         *calendar.PUBLISHED_SIGNALS,
         "status",
         "next_ret_vw",
@@ -259,7 +507,8 @@ def test_C20_published_signal_returns_cover_the_whole_period(tmp_path: Path) -> 
 def test_C20_every_public_function_is_accounted_for() -> None:
     """A new public function must be placed here, so that someone checks what it serves."""
     public = {name for name in calendar.__all__ if callable(getattr(calendar, name))} - {
-        "RowAccountError"
+        "HoldoutRecordError",
+        "RowAccountError",
     }
     locked = {"forward_returns"}
     published_only = {"published_signal_returns"}
@@ -271,5 +520,6 @@ def test_C20_every_public_function_is_accounted_for() -> None:
         "next_month_status",
         "raw_panel_path",
         "returns_locked",
+        "settings_hash",
     }
     assert public == locked | published_only | no_returns

@@ -5,18 +5,23 @@ A month is a month index, ``year * 12 + month`` (``cvml.config.Month.index``).
 next row.
 
 **Holdout lock.** A return earned after the development period is not served
-until ``results/HOLDOUT_OPENED.json`` exists. The one exception is
+until ``results/HOLDOUT_OPENED.json`` holds a complete record that matches the
+current settings (see :func:`holdout_opened`), and no settings object can move
+the lock later (see :func:`returns_locked`). The one exception is
 :func:`published_signal_returns`, which reconciles the data with the publisher's
 factor returns and accepts no signal of this study.
 """
 
+import hashlib
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import polars as pl
 
-from cvml.config import Config, load_config
+from cvml.config import DEFAULT_PATH as SETTINGS_PATH
+from cvml.config import Config, Month, load_config
 from cvml.data.manifest import default_dir, load_manifest
 
 __all__ = [
@@ -27,6 +32,7 @@ __all__ = [
     "NEXT_MONTH",
     "PUBLISHED_SIGNALS",
     "RETURN_COLUMNS",
+    "HoldoutRecordError",
     "RowAccountError",
     "account",
     "default_events",
@@ -37,9 +43,13 @@ __all__ = [
     "published_signal_returns",
     "raw_panel_path",
     "returns_locked",
+    "settings_hash",
 ]
 
 HOLDOUT_RECORD = Path(__file__).resolve().parents[3] / "results" / "HOLDOUT_OPENED.json"
+_RECORD_KEYS = ("commit", "opened_at", "approved_by", "settings_hash")
+# While the holdout is closed, no return earned after this month is served.
+_LAST_OPEN_MONTH = Month(2018, 12)
 
 # What a row's next month holds.
 NEXT_MONTH = "next_month"  # the bond has a row one month later
@@ -57,6 +67,10 @@ _log = logging.getLogger(__name__)
 
 class RowAccountError(ValueError):
     """Rows appeared or vanished without a reason."""
+
+
+class HoldoutRecordError(ValueError):
+    """The holdout record is there but does not open the holdout."""
 
 
 def account(
@@ -79,15 +93,57 @@ def month_index(column: str = "date") -> pl.Expr:
     return date.dt.year().cast(pl.Int64) * 12 + date.dt.month().cast(pl.Int64)
 
 
+def settings_hash() -> str:
+    """SHA-256 of ``config/study.toml``, as the holdout record must state it."""
+    return hashlib.sha256(SETTINGS_PATH.read_bytes()).hexdigest()
+
+
 def holdout_opened() -> bool:
-    return HOLDOUT_RECORD.exists()
+    """False without a record, True with a good one; any other record raises.
+
+    A good record is a JSON object with non-empty ``commit``, ``opened_at`` and
+    ``approved_by``, and the :func:`settings_hash` of the settings as they are now.
+    """
+    try:
+        text = HOLDOUT_RECORD.read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise HoldoutRecordError(f"{HOLDOUT_RECORD}: cannot be read: {error}") from error
+    try:
+        record = json.loads(text)
+    except ValueError as error:
+        raise HoldoutRecordError(f"{HOLDOUT_RECORD}: not valid JSON") from error
+    if not isinstance(record, dict):
+        raise HoldoutRecordError(f"{HOLDOUT_RECORD}: not a JSON object")
+    incomplete = [
+        key for key in _RECORD_KEYS if not isinstance(record.get(key), str) or not record[key]
+    ]
+    if incomplete:
+        raise HoldoutRecordError(f"{HOLDOUT_RECORD}: missing or empty: {', '.join(incomplete)}")
+    if record["settings_hash"] != settings_hash():
+        raise HoldoutRecordError(
+            f"{HOLDOUT_RECORD}: made with other settings than config/study.toml has now"
+        )
+    return True
 
 
 def returns_locked(month: pl.Expr, config: Config) -> pl.Expr:
-    """True where a return earned in ``month`` must not be served."""
+    """True where a return earned in ``month`` must not be served.
+
+    While the holdout is closed, ``config`` may end the development period earlier
+    than December 2018, never later: that raises :class:`HoldoutRecordError`.
+    """
     if holdout_opened():
         return pl.lit(False)
-    return month > config.periods.development.last.index
+    last = config.periods.development.last
+    if last > _LAST_OPEN_MONTH:
+        raise HoldoutRecordError(
+            f"the holdout is closed, so the development period cannot end in "
+            f"{last.year}-{last.month:02d}, after "
+            f"{_LAST_OPEN_MONTH.year}-{_LAST_OPEN_MONTH.month:02d}"
+        )
+    return month > last.index
 
 
 def raw_panel_path() -> Path:
@@ -146,8 +202,8 @@ def published_signal_returns(
     For the reconciliation with the publisher's factor returns only. ``signals``
     must be among :data:`PUBLISHED_SIGNALS`; they are read from the panel file
     itself, so that no signal of this study can be handed in. Columns ``cusip``,
-    ``date``, ``month``, ``sze``, the signals, ``status``, ``next_ret_vw``,
-    ``next_tret`` and ``next_rfret``.
+    ``date``, ``month``, ``sze``, ``mcap_e``, the signals, ``status``,
+    ``next_ret_vw``, ``next_tret`` and ``next_rfret``.
     """
     names = [signals] if isinstance(signals, str) else list(signals)
     refused = [name for name in names if name not in PUBLISHED_SIGNALS]
@@ -156,9 +212,10 @@ def published_signal_returns(
             f"signals must be distinct names among {', '.join(PUBLISHED_SIGNALS)}, got {names}"
         )
     returns = ("ret_vw", "tret", "rfret")
-    panel = _read_columns(path or raw_panel_path(), ["cusip", "date", "sze", *names, *returns])
-    joined = _join_next(panel, returns, keep=("sze", *names))
-    result = joined.select(*_KEYS, "sze", *names, "status", *(f"next_{name}" for name in returns))
+    sizes = ("sze", "mcap_e")
+    panel = _read_columns(path or raw_panel_path(), ["cusip", "date", *sizes, *names, *returns])
+    joined = _join_next(panel, returns, keep=(*sizes, *names))
+    result = joined.select(*_KEYS, *sizes, *names, "status", *(f"next_{name}" for name in returns))
     _log_statuses("published_signal_returns", result)
     return result
 

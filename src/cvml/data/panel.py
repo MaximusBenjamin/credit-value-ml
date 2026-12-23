@@ -2,9 +2,12 @@
 
 One row per bond and month, with only the columns the study reads and every row
 of the raw panel: whether a row is in the universe is a flag with a reason, never
-a deletion. Returns of holdout months are null until the holdout is opened (see
-:mod:`cvml.data.calendar`). Nothing is computed from the values and nothing is
-filled in.
+a deletion. Returns and ``mcap_e`` of holdout months are null until the holdout
+is opened (see :mod:`cvml.data.calendar`): ``mcap_e`` is the market value at the
+end price, so from one month to the next it almost gives the price return.
+``sze``, a market value at the signal date, is not locked here; no holdout return
+may be built from it. Nothing is computed from the values and nothing is filled
+in.
 
 Downstream code reads the table with :func:`load_panel` and gets next month's
 return from :func:`cvml.data.calendar.forward_returns`.
@@ -48,6 +51,7 @@ COLUMNS = (
     "age",
     "fce_val",
     "sze",
+    "mcap_e",
     "call",
     "144a",
     "spc_rat",
@@ -62,6 +66,8 @@ COLUMNS = (
     "val_ipr_dts",
 )
 
+# Null after the development period while the holdout is closed.
+_LOCKED_COLUMNS = (*RETURN_COLUMNS, "mcap_e")
 _REPOSITORY = Path(__file__).resolve().parents[3]
 _log = logging.getLogger(__name__)
 
@@ -99,7 +105,7 @@ def build_panel(path: Path | None = None, config: Config | None = None) -> pl.Da
     )
     locked = returns_locked(pl.col("month"), config)
     result = table.with_columns(
-        *(pl.when(locked).then(None).otherwise(name).alias(name) for name in RETURN_COLUMNS),
+        *(pl.when(locked).then(None).otherwise(name).alias(name) for name in _LOCKED_COLUMNS),
         hy=pl.col("spc_rat") == universe.hy_spc_rat,
         ineligible_reason=reason,
     ).with_columns(eligible=pl.col("ineligible_reason").is_null())
