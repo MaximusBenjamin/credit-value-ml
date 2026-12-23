@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 import polars as pl
@@ -6,8 +6,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from numpy.typing import NDArray
+from scipy.stats import norm
+from scipy.stats import t as student_t
 from statsmodels.regression.linear_model import OLS
-from statsmodels.stats.power import NormalIndPower
 
 from cvml.config import load_config
 from cvml.evaluate import stats
@@ -15,7 +16,12 @@ from cvml.evaluate import stats
 CONFIG = load_config()
 LAGS = CONFIG.statistics.hac_lags
 BLOCK = CONFIG.statistics.bootstrap_mean_block_months
+SCALE = CONFIG.statistics.ewc_scale
+SIGNIFICANCE = CONFIG.decision.significance
 MONTHS = 132  # length of the development period
+LENGTHS = {132: 10, 83: 7}  # development and holdout months, with their nu
+AUTOCORRELATIONS = (0.0, 0.3, 0.5)
+SIMULATIONS = 20_000
 
 
 def _ar1(seed: int, n_series: int, n: int, phi: float) -> NDArray[np.float64]:
@@ -32,13 +38,25 @@ def _returns(seed: int = 1, n: int = MONTHS) -> NDArray[np.float64]:
     return 0.002 + 0.01 * _ar1(seed, 1, n, 0.3)[0]
 
 
-def _bartlett_standard_error(values: NDArray[np.float64], lags: int) -> float:
-    """Newey-West standard error of a mean, written out as a second opinion."""
-    centred = values - values.mean()
-    total = float(centred @ centred)
+def _bartlett_standard_error(values: NDArray[np.float64], lags: int) -> NDArray[np.float64]:
+    """Newey-West standard error of each row's mean, written out as a second opinion."""
+    centred = values - values.mean(axis=-1, keepdims=True)
+    total = (centred * centred).sum(axis=-1)
     for lag in range(1, lags + 1):
-        total += 2 * (1 - lag / (lags + 1)) * float(centred[lag:] @ centred[:-lag])
-    return float(np.sqrt(total) / len(values))
+        product = (centred[..., lag:] * centred[..., :-lag]).sum(axis=-1)
+        total += 2 * (1 - lag / (lags + 1)) * product
+    return np.sqrt(total) / values.shape[-1]
+
+
+def _mde(standard_error: float, nu: int) -> float:
+    decision = CONFIG.decision
+    return stats.minimum_detectable_effect(
+        standard_error,
+        nu,
+        significance=decision.significance,
+        power=decision.power,
+        universes=decision.universes,
+    )
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -53,21 +71,41 @@ def test_C34_newey_west_matches_statsmodels(seed: int) -> None:
     assert ours.standard_error == pytest.approx(_bartlett_standard_error(values, LAGS), abs=1e-8)
 
 
+@pytest.mark.parametrize("n", LENGTHS)
+@pytest.mark.parametrize("seed", range(5))
+def test_C34_ewc_matches_least_squares_on_cosines(seed: int, n: int) -> None:
+    values = _returns(seed, n)
+    nu = LENGTHS[n]
+    result = stats.ewc(values, SCALE)
+    assert result.degrees_of_freedom == nu
+    months = np.arange(1, n + 1)
+    cosines = [np.cos(np.pi * j * (months - 0.5) / n) for j in range(1, nu + 1)]
+    fit = OLS(values, np.column_stack([np.ones(n), *cosines])).fit()
+    # The regressors are orthogonal and each cosine has squared length n / 2.
+    long_run_variance = n / 2 * np.mean(np.asarray(fit.params[1:]) ** 2)
+    standard_error = np.sqrt(long_run_variance / n)
+    assert result.mean == pytest.approx(fit.params[0], abs=1e-8)
+    assert result.standard_error**2 * n == pytest.approx(long_run_variance, abs=1e-8)
+    assert result.standard_error == pytest.approx(standard_error, abs=1e-8)
+    assert result.t_stat == pytest.approx(fit.params[0] / standard_error, abs=1e-8)
+    assert result.p_value == pytest.approx(
+        2 * student_t.sf(abs(fit.params[0] / standard_error), nu), abs=1e-8
+    )
+
+
 def test_C34_standard_error_is_multiplied_by_12_with_the_mean() -> None:
     values = _returns()
     monthly = stats.summarise(values, CONFIG)
     annual = monthly.annualised()
-    reference = OLS(12 * values, np.ones_like(values)).fit(
-        cov_type="HAC", cov_kwds={"maxlags": LAGS}
-    )
+    reference = stats.ewc(12 * values, SCALE)
     assert annual.period == "year"
-    assert annual.mean == pytest.approx(reference.params[0], abs=1e-8)
-    assert annual.standard_error == pytest.approx(reference.bse[0], abs=1e-8)
+    assert annual.mean == pytest.approx(reference.mean, abs=1e-8)
+    assert annual.standard_error == pytest.approx(reference.standard_error, abs=1e-8)
     assert annual.standard_error == pytest.approx(12 * monthly.standard_error, abs=1e-8)
-    assert annual.t_stat == monthly.t_stat
-    assert annual.p_value == monthly.p_value
-    assert annual.ci_low == pytest.approx(12 * monthly.ci_low)
-    assert annual.ci_high == pytest.approx(12 * monthly.ci_high)
+    for name in ("t_stat", "p_value", "degrees_of_freedom", "newey_west_t", "newey_west_p"):
+        assert getattr(annual, name) == getattr(monthly, name), name
+    for name in ("ci_low", "ci_high", "bootstrap_low", "bootstrap_high"):
+        assert getattr(annual, name) == pytest.approx(12 * getattr(monthly, name)), name
     assert annual.minimum_detectable_effect == pytest.approx(12 * monthly.minimum_detectable_effect)
     assert annual.volatility == pytest.approx(np.sqrt(12) * monthly.volatility)
     assert annual.sharpe == pytest.approx(np.sqrt(12) * monthly.sharpe)
@@ -76,51 +114,89 @@ def test_C34_standard_error_is_multiplied_by_12_with_the_mean() -> None:
         annual.annualised()
 
 
-def test_C35_newey_west_rejects_far_less_often_than_plain_t_under_autocorrelation() -> None:
-    series = _ar1(seed=CONFIG.base_seed, n_series=1000, n=MONTHS, phi=0.5)
-    critical = 1.959963984540054
-    plain_t = series.mean(axis=1) / (series.std(axis=1, ddof=1) / np.sqrt(MONTHS))
-    plain_rate = float(np.mean(np.abs(plain_t) > critical))
-    newey_west_rate = float(
-        np.mean([abs(stats.newey_west(row, LAGS).t_stat) > critical for row in series])
+@pytest.mark.parametrize("phi", AUTOCORRELATIONS)
+@pytest.mark.parametrize("n", LENGTHS)
+def test_C35_decision_test_keeps_its_level(n: int, phi: float) -> None:
+    series = _ar1(CONFIG.base_seed, SIMULATIONS, n, phi)  # true mean zero
+    results = [stats.ewc(row, SCALE) for row in series]
+    at_5 = float(np.mean([result.p_value <= 0.05 for result in results]))
+    at_2_5 = float(np.mean([result.p_value <= 0.025 for result in results]))
+    intervals = np.array([result.interval(SIGNIFICANCE) for result in results])
+    coverage = float(np.mean((intervals[:, 0] <= 0) & (intervals[:, 1] >= 0)))
+
+    means = series.mean(axis=1)
+    plain_t = means / (series.std(axis=1, ddof=1) / np.sqrt(n))
+    plain = float(np.mean(np.abs(plain_t) > student_t.ppf(0.975, n - 1)))
+    newey_west_t = means / _bartlett_standard_error(series, LAGS)
+    newey_west = float(np.mean(np.abs(newey_west_t) > norm.ppf(0.975)))
+    print(
+        f"\nn={n} autocorrelation={phi}: EWC rejects {at_5:.4f} at 5% and {at_2_5:.4f} at 2.5%,"
+        f" coverage {coverage:.4f}; plain t {plain:.4f}, Newey-West {newey_west:.4f} at 5%"
     )
-    print(f"\nrejection at 5%: plain t {plain_rate:.3f}, Newey-West {newey_west_rate:.3f}")
-    assert plain_rate > 0.20
-    assert newey_west_rate < plain_rate / 2
+    assert 0.040 <= at_5 <= 0.065
+    assert 0.018 <= at_2_5 <= 0.035
+    assert 0.935 <= coverage <= 0.960
+    if phi == 0.5:
+        assert plain > 0.08
+        assert newey_west > 0.08
 
 
-def test_C36_adjusted_sharpe_equals_plain_without_autocorrelation() -> None:
-    # A long series, so that the noise in the estimated autocorrelations is small.
-    values = 0.2 + np.random.default_rng(CONFIG.base_seed).standard_normal(100_000)
-    ratio = stats.adjusted_sharpe_ratio(values, LAGS) / stats.sharpe_ratio(values)
-    print(f"\nadjusted over plain Sharpe, no autocorrelation: {ratio:.4f}")
-    assert ratio == pytest.approx(1.0, abs=0.05)
+@pytest.mark.parametrize("phi", (0.0, 0.3))
+@pytest.mark.parametrize("n", LENGTHS)
+def test_C36_adjusted_sharpe_averages_the_true_long_run_sharpe(n: int, phi: float) -> None:
+    # The noise has variance 1, so its long-run variance is 1 / (1 - phi)^2.
+    mean = 0.25
+    true_sharpe = mean * (1 - phi)
+    series = mean + _ar1(CONFIG.base_seed, SIMULATIONS, n, phi)
+    average = float(np.mean([stats.adjusted_sharpe_ratio(row, SCALE) for row in series]))
+    print(f"\nn={n} autocorrelation={phi}: adjusted over true Sharpe {average / true_sharpe:.4f}")
+    assert average == pytest.approx(true_sharpe, rel=0.04)
 
 
-def test_adjusted_sharpe_is_lower_under_positive_autocorrelation() -> None:
-    values = 0.2 + _ar1(CONFIG.base_seed, 1, 100_000, 0.5)[0]
-    ratio = stats.adjusted_sharpe_ratio(values, LAGS) / stats.sharpe_ratio(values)
-    # Long-run over one-month standard deviation is sqrt(3) for AR(1) with 0.5;
-    # the Bartlett weights recover most of it with 12 lags.
-    assert ratio == pytest.approx(1 / np.sqrt(3), abs=0.05)
+@pytest.mark.parametrize("phi", AUTOCORRELATIONS)
+@pytest.mark.parametrize("n", LENGTHS)
+def test_C36_minimum_detectable_effect_has_the_stated_power(n: int, phi: float) -> None:
+    nu = LENGTHS[n]
+    noise = _ar1(CONFIG.base_seed, SIMULATIONS, n, phi)
+    standard_error = float(np.mean([stats.ewc(row, SCALE).standard_error for row in noise]))
+    effect = _mde(standard_error, nu)
+    fresh = effect + _ar1(CONFIG.base_seed + 1, SIMULATIONS, n, phi)
+    results = [stats.ewc(row, SCALE) for row in fresh]
+    # Upper tail of the harder Holm step: two-sided p at most 0.05 / 2.
+    power = float(np.mean([r.p_value <= 0.025 and r.t_stat > 0 for r in results]))
+    print(f"\nn={n} autocorrelation={phi}: effect {effect:.4f} per month, power {power:.4f}")
+    assert 0.77 <= power <= 0.83
 
 
-def test_C36_minimum_detectable_effect_has_the_stated_power() -> None:
-    noise = np.random.default_rng(CONFIG.base_seed).standard_normal((2000, MONTHS))
-    errors = [stats.newey_west(row, LAGS).standard_error for row in noise]
-    effect = stats.minimum_detectable_effect(float(np.mean(errors)))
-    fresh = np.random.default_rng(CONFIG.base_seed + 1).standard_normal((2000, MONTHS))
-    power = float(np.mean([stats.newey_west(row + effect, LAGS).p_value < 0.05 for row in fresh]))
-    print(f"\nminimum detectable effect {effect:.4f} per month, simulated power {power:.3f}")
-    assert 0.75 <= power <= 0.85
+@pytest.mark.parametrize(("nu", "delta"), [(10, 3.541), (7, 3.788)])
+def test_minimum_detectable_effect_has_the_known_shift(nu: int, delta: float) -> None:
+    # delta = effect * c(nu) / standard error, with c(nu) = E[sqrt(chi2_nu / nu)].
+    bias = float(np.mean(np.sqrt(np.random.default_rng(1).chisquare(nu, 4_000_000) / nu)))
+    assert _mde(1.0, nu) * bias == pytest.approx(delta, abs=2e-3)
+    assert _mde(0.003, nu) == pytest.approx(0.003 * _mde(1.0, nu))
 
 
-def test_minimum_detectable_effect_matches_statsmodels_power() -> None:
-    reference = NormalIndPower().solve_power(
-        effect_size=None, nobs1=1, ratio=0, alpha=0.05, power=0.8
-    )
-    assert stats.minimum_detectable_effect(1.0) == pytest.approx(reference, rel=1e-4)
-    assert stats.minimum_detectable_effect(0.003) == pytest.approx(0.003 * reference, rel=1e-4)
+def test_fewer_than_24_months_is_an_error() -> None:
+    values = _returns(n=24)
+    assert stats.ewc(values, SCALE).degrees_of_freedom == 3
+    for call in (
+        lambda: stats.ewc(values[:23], SCALE),
+        lambda: stats.adjusted_sharpe_ratio(values[:23], SCALE),
+        lambda: stats.summarise(values[:23], CONFIG),
+    ):
+        with pytest.raises(ValueError, match="at least 24"):
+            call()
+
+
+def test_fewer_than_2_cosine_terms_is_an_error() -> None:
+    with pytest.raises(ValueError, match="cosine terms"):
+        stats.ewc(_returns(n=24), 0.1)
+
+
+@pytest.mark.parametrize(("n", "nu"), [(64, 6), (125, 10), (1000, 40)])
+def test_degrees_of_freedom_are_not_rounded_down_at_a_cube(n: int, nu: int) -> None:
+    # 0.4 * 1000 ** (2 / 3) is 39.99999999999999 in floating point.
+    assert stats.ewc(_returns(n=n), SCALE).degrees_of_freedom == nu
 
 
 def test_holm_by_hand_and_in_input_order() -> None:
@@ -167,7 +243,9 @@ def test_bootstrap_blocks_are_consecutive_wrapping_and_12_months_long_on_average
 
 def test_bootstrap_with_block_length_one_is_the_plain_bootstrap() -> None:
     values = np.random.default_rng(3).standard_normal(400)
-    low, high = stats.bootstrap_interval(values, draws=10_000, mean_block=1, seed=4)
+    low, high = stats.bootstrap_interval(
+        values, draws=10_000, mean_block=1, seed=4, significance=0.05
+    )
     half_width = 1.96 * values.std() / np.sqrt(len(values))
     assert (low + high) / 2 == pytest.approx(values.mean(), abs=0.05 * half_width)
     assert (high - low) / 2 == pytest.approx(half_width, rel=0.05)
@@ -175,55 +253,95 @@ def test_bootstrap_with_block_length_one_is_the_plain_bootstrap() -> None:
 
 def test_bootstrap_widens_under_autocorrelation_and_repeats_with_the_seed() -> None:
     values = _ar1(5, 1, 2000, 0.5)[0]
-    blocked = stats.bootstrap_interval(values, draws=2000, mean_block=BLOCK, seed=7)
-    plain = stats.bootstrap_interval(values, draws=2000, mean_block=1, seed=7)
+    blocked = stats.bootstrap_interval(
+        values, draws=2000, mean_block=BLOCK, seed=7, significance=0.05
+    )
+    plain = stats.bootstrap_interval(values, draws=2000, mean_block=1, seed=7, significance=0.05)
     assert blocked[1] - blocked[0] > 1.4 * (plain[1] - plain[0])
-    assert blocked == stats.bootstrap_interval(values, draws=2000, mean_block=BLOCK, seed=7)
-    assert blocked != stats.bootstrap_interval(values, draws=2000, mean_block=BLOCK, seed=8)
+    assert blocked == stats.bootstrap_interval(
+        values, draws=2000, mean_block=BLOCK, seed=7, significance=0.05
+    )
+    assert blocked != stats.bootstrap_interval(
+        values, draws=2000, mean_block=BLOCK, seed=8, significance=0.05
+    )
 
 
 def test_summary_uses_the_study_settings() -> None:
     values = _returns()
     summary = stats.summarise(values, CONFIG)
+    test = stats.ewc(values, SCALE)
+    reference = stats.newey_west(values, LAGS)
     assert summary.period == "month"
     assert summary.n_months == MONTHS
     assert summary.mean == pytest.approx(values.mean())
     assert summary.volatility == pytest.approx(values.std(ddof=1))
     assert summary.sharpe == pytest.approx(values.mean() / values.std(ddof=1))
-    assert summary.sharpe_adjusted == pytest.approx(summary.t_stat / np.sqrt(MONTHS))
-    assert (summary.ci_low, summary.ci_high) == stats.bootstrap_interval(
-        values, draws=10_000, mean_block=12, seed=CONFIG.base_seed
-    )
-    assert summary.minimum_detectable_effect == stats.minimum_detectable_effect(
-        summary.standard_error
+    assert summary.degrees_of_freedom == 10
+    assert summary.standard_error == test.standard_error
+    assert summary.t_stat == test.t_stat
+    assert summary.p_value == test.p_value
+    half_width = student_t.ppf(0.975, 10) * test.standard_error
+    assert summary.ci_low == pytest.approx(values.mean() - half_width)
+    assert summary.ci_high == pytest.approx(values.mean() + half_width)
+    # J(10) = sqrt(2 / 10) * Gamma(5) / Gamma(4.5).
+    correction = np.sqrt(0.2) * 24 / (105 * np.sqrt(np.pi) / 16)
+    assert summary.sharpe_adjusted == pytest.approx(test.t_stat / np.sqrt(MONTHS) * correction)
+    assert summary.minimum_detectable_effect == _mde(test.standard_error, 10)
+    assert summary.newey_west_t == reference.t_stat
+    assert summary.newey_west_p == reference.p_value
+    assert (summary.bootstrap_low, summary.bootstrap_high) == stats.bootstrap_interval(
+        values, draws=10_000, mean_block=12, seed=CONFIG.base_seed, significance=0.05
     )
     assert summary == stats.summarise(pl.Series(values), CONFIG)
 
 
+def test_summary_takes_every_threshold_from_the_settings() -> None:
+    values = _returns()
+    base = stats.summarise(values, CONFIG)
+    statistics = replace(CONFIG.statistics, ewc_scale=0.8)
+    assert stats.summarise(values, replace(CONFIG, statistics=statistics)).degrees_of_freedom == 20
+
+    def changed(**decision: float) -> stats.SeriesSummary:
+        return stats.summarise(
+            values, replace(CONFIG, decision=replace(CONFIG.decision, **decision))
+        )
+
+    stricter = changed(significance=0.01)
+    assert stricter.ci_high - stricter.ci_low > base.ci_high - base.ci_low
+    assert stricter.bootstrap_high - stricter.bootstrap_low > (
+        base.bootstrap_high - base.bootstrap_low
+    )
+    assert stricter.minimum_detectable_effect > base.minimum_detectable_effect
+    assert changed(power=0.9).minimum_detectable_effect > base.minimum_detectable_effect
+    assert changed(universes=1).minimum_detectable_effect < base.minimum_detectable_effect
+
+
 @settings(max_examples=25, deadline=None)
-@given(seed=st.integers(0, 2**32 - 1), n=st.integers(LAGS + 2, 200), scale=st.floats(1e-3, 1e3))
+@given(seed=st.integers(0, 2**32 - 1), n=st.integers(24, 200), scale=st.floats(1e-3, 1e3))
 def test_summary_scales_and_changes_sign_with_the_returns(seed: int, n: int, scale: float) -> None:
     values = 0.001 + 0.01 * np.random.default_rng(seed).standard_normal(n)
     base = asdict(stats.summarise(values, CONFIG))
     flipped = asdict(stats.summarise(-scale * values, CONFIG))
-    for name in ("t_stat", "sharpe", "sharpe_adjusted"):
+    for name in ("t_stat", "newey_west_t", "sharpe", "sharpe_adjusted"):
         assert flipped[name] == pytest.approx(-base[name], rel=1e-6, abs=1e-9)
     for name in ("volatility", "standard_error", "minimum_detectable_effect"):
         assert flipped[name] == pytest.approx(scale * base[name], rel=1e-6)
-    assert flipped["p_value"] == pytest.approx(base["p_value"], rel=1e-6, abs=1e-12)
-    assert flipped["ci_low"] == pytest.approx(-scale * base["ci_high"], rel=1e-6, abs=1e-9)
-    assert flipped["ci_high"] == pytest.approx(-scale * base["ci_low"], rel=1e-6, abs=1e-9)
+    for name in ("p_value", "newey_west_p"):
+        assert flipped[name] == pytest.approx(base[name], rel=1e-6, abs=1e-12)
+    for low, high in (("ci_low", "ci_high"), ("bootstrap_low", "bootstrap_high")):
+        assert flipped[low] == pytest.approx(-scale * base[high], rel=1e-6, abs=1e-9)
+        assert flipped[high] == pytest.approx(-scale * base[low], rel=1e-6, abs=1e-9)
 
 
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ([0.01] * 20, "constant"),
-        ([0.01, float("nan")] * 10, "missing or infinite"),
-        ([0.01, float("inf")] * 10, "missing or infinite"),
+        ([0.01] * 30, "constant"),
+        ([0.01, float("nan")] * 15, "missing or infinite"),
+        ([0.01, float("inf")] * 15, "missing or infinite"),
         (pl.Series([0.01, None, 0.02] * 10), "missing or infinite"),
         ([[0.01, 0.02]] * 20, "one-dimensional"),
-        ([0.01, 0.02] * 6, "at least 14"),
+        ([0.01, 0.02] * 6, "at least 24"),
     ],
 )
 def test_unusable_series_is_an_error(values: object, message: str) -> None:

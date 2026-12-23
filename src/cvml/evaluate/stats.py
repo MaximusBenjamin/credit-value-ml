@@ -4,23 +4,32 @@ Every series holds one value per calendar month, in time order and without holes
 the lag corrections count months, not rows. Returns are decimals per month. A
 missing or infinite value is an error and is never dropped.
 
-Tests and intervals are two-sided at ``SIGNIFICANCE``.
+The test that decides the study is the equal-weighted cosine (EWC) test of a
+zero mean (Lazarus, Lewis, Stock and Watson, 2018, JBES 36(4)): see :func:`ewc`.
+Newey-West and the stationary bootstrap are shown beside it for comparison with
+the literature and decide nothing. Tests and intervals are two-sided at the
+significance level of the settings file.
 """
 
+import math
 from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.stats import norm
+from scipy.optimize import brentq
+from scipy.special import gammaln
+from scipy.stats import nct
+from scipy.stats import t as student_t
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.multitest import multipletests
 
 from cvml.config import Config
 
 MONTHS_PER_YEAR = 12
-SIGNIFICANCE = 0.05
-POWER = 0.80
+MIN_MONTHS = 24
+# The noncentral-t shift is searched here: SciPy returns NaN for large shifts.
+SHIFT_BRACKET = (1.0, 8.0)
 
 
 @dataclass(frozen=True)
@@ -34,11 +43,32 @@ class NeweyWest:
 
 
 @dataclass(frozen=True)
+class EWC:
+    """Mean of a series with its equal-weighted cosine test against zero."""
+
+    mean: float
+    standard_error: float
+    t_stat: float
+    p_value: float
+    degrees_of_freedom: int
+
+    def interval(self, significance: float) -> tuple[float, float]:
+        """Interval of the mean at level ``1 - significance``."""
+        critical = float(student_t.ppf(1 - significance / 2, self.degrees_of_freedom))
+        half_width = critical * self.standard_error
+        return self.mean - half_width, self.mean + half_width
+
+
+@dataclass(frozen=True)
 class SeriesSummary:
     """The statistics of one return series, per month or per year (``period``).
 
-    ``ci_low`` and ``ci_high`` bound the mean. ``minimum_detectable_effect`` is
-    the smallest true mean this sample would find with probability ``POWER``.
+    ``standard_error``, ``t_stat``, ``p_value``, ``ci_low``, ``ci_high``,
+    ``sharpe_adjusted`` and ``minimum_detectable_effect`` come from the EWC test
+    with ``degrees_of_freedom`` degrees of freedom. ``ci_low`` and ``ci_high``
+    bound the mean. ``minimum_detectable_effect`` is the smallest true mean that
+    a sample like this one would find with the power of the settings file. The
+    ``newey_west`` and ``bootstrap`` fields are references only.
     """
 
     period: Literal["month", "year"]
@@ -53,13 +83,18 @@ class SeriesSummary:
     ci_low: float
     ci_high: float
     minimum_detectable_effect: float
+    degrees_of_freedom: int
+    newey_west_t: float
+    newey_west_p: float
+    bootstrap_low: float
+    bootstrap_high: float
 
     def annualised(self) -> "SeriesSummary":
         """The same statistics per year.
 
         The mean, and everything measured in the units of the mean, is multiplied
         by 12. Volatility and Sharpe ratios are multiplied by the square root of
-        12. The t-statistic and p-value do not change.
+        12. The t-statistics, p-values and degrees of freedom do not change.
         """
         if self.period != "month":
             raise ValueError("already annualised")
@@ -71,6 +106,8 @@ class SeriesSummary:
             standard_error=self.standard_error * MONTHS_PER_YEAR,
             ci_low=self.ci_low * MONTHS_PER_YEAR,
             ci_high=self.ci_high * MONTHS_PER_YEAR,
+            bootstrap_low=self.bootstrap_low * MONTHS_PER_YEAR,
+            bootstrap_high=self.bootstrap_high * MONTHS_PER_YEAR,
             minimum_detectable_effect=self.minimum_detectable_effect * MONTHS_PER_YEAR,
             volatility=self.volatility * root,
             sharpe=self.sharpe * root,
@@ -79,15 +116,19 @@ class SeriesSummary:
 
 
 def summarise(returns: ArrayLike, config: Config) -> SeriesSummary:
-    """All monthly statistics of one series, with the study's lags, draws and seed."""
-    values = _series(returns)
+    """All monthly statistics of one series, with the study's settings and seed."""
+    values = _series(returns, minimum=MIN_MONTHS)
     settings = config.statistics
-    test = newey_west(values, settings.hac_lags)
-    low, high = bootstrap_interval(
+    decision = config.decision
+    test = ewc(values, settings.ewc_scale)
+    low, high = test.interval(decision.significance)
+    reference = newey_west(values, settings.hac_lags)
+    bootstrap_low, bootstrap_high = bootstrap_interval(
         values,
         draws=settings.bootstrap_draws,
         mean_block=settings.bootstrap_mean_block_months,
         seed=config.base_seed,
+        significance=decision.significance,
     )
     return SeriesSummary(
         period="month",
@@ -95,13 +136,54 @@ def summarise(returns: ArrayLike, config: Config) -> SeriesSummary:
         mean=test.mean,
         volatility=float(np.std(values, ddof=1)),
         sharpe=sharpe_ratio(values),
-        sharpe_adjusted=adjusted_sharpe_ratio(values, settings.hac_lags),
+        sharpe_adjusted=adjusted_sharpe_ratio(values, settings.ewc_scale),
         standard_error=test.standard_error,
         t_stat=test.t_stat,
         p_value=test.p_value,
         ci_low=low,
         ci_high=high,
-        minimum_detectable_effect=minimum_detectable_effect(test.standard_error),
+        minimum_detectable_effect=minimum_detectable_effect(
+            test.standard_error,
+            test.degrees_of_freedom,
+            significance=decision.significance,
+            power=decision.power,
+            universes=decision.universes,
+        ),
+        degrees_of_freedom=test.degrees_of_freedom,
+        newey_west_t=reference.t_stat,
+        newey_west_p=reference.p_value,
+        bootstrap_low=bootstrap_low,
+        bootstrap_high=bootstrap_high,
+    )
+
+
+def ewc(returns: ArrayLike, scale: float) -> EWC:
+    """Equal-weighted cosine test of a zero mean, on at least 24 months.
+
+    With ``n`` months there are ``nu = floor(scale * n ** (2 / 3))`` cosine
+    projections ``sqrt(2 / n) * sum_t x_t cos(pi j (t - 0.5) / n)``, for
+    ``j = 1..nu`` and ``t = 1..n``. The long-run variance is the mean of their
+    squares, and the t-statistic has a Student-t distribution with ``nu``
+    degrees of freedom.
+    """
+    values = _series(returns, minimum=MIN_MONTHS)
+    n = len(values)
+    # cbrt(n * n), not n ** (2 / 3): the power rounds down when n is a cube.
+    nu = math.floor(scale * math.cbrt(n * n))
+    if nu < 2:
+        raise ValueError(f"need at least 2 cosine terms, got {nu}")
+    frequencies = np.pi * np.arange(1, nu + 1) / n
+    cosines = np.cos(np.outer(frequencies, np.arange(n) + 0.5))
+    projections = math.sqrt(2 / n) * (cosines @ values)
+    standard_error = math.sqrt(float(np.mean(projections**2)) / n)
+    mean = float(np.mean(values))
+    t_stat = mean / standard_error
+    return EWC(
+        mean=mean,
+        standard_error=standard_error,
+        t_stat=t_stat,
+        p_value=float(2 * student_t.sf(abs(t_stat), nu)),
+        degrees_of_freedom=nu,
     )
 
 
@@ -126,21 +208,20 @@ def sharpe_ratio(returns: ArrayLike) -> float:
     return float(np.mean(values) / np.std(values, ddof=1))
 
 
-def adjusted_sharpe_ratio(returns: ArrayLike, lags: int) -> float:
+def adjusted_sharpe_ratio(returns: ArrayLike, scale: float) -> float:
     """Monthly Sharpe ratio with the long-run standard deviation as denominator.
 
-    This is the autocorrelation adjustment of Lo (2002), with the long-run
-    variance taken from the Newey-West estimator, so it equals the t-statistic
-    divided by the square root of the number of months. Times the square root of
-    12 it is the adjusted annual Sharpe ratio.
-
-    In short samples the long-run variance is estimated too low. With no true
-    autocorrelation, this ratio still averages about 10% above the plain one over
-    132 months, and about 17% above over 83. The standard error, t-statistic and
-    minimum detectable effect lean the same way.
+    The EWC t-statistic divided by the square root of the number of months,
+    times ``J(nu) = sqrt(2 / nu) Gamma(nu / 2) / Gamma((nu - 1) / 2)``. The
+    reciprocal of an estimated standard deviation averages too high in a short
+    sample, and ``J`` removes that bias. Times the square root of 12 it is the
+    adjusted annual Sharpe ratio.
     """
-    values = _series(returns, minimum=lags + 2)
-    return float(newey_west(values, lags).t_stat / np.sqrt(len(values)))
+    values = _series(returns, minimum=MIN_MONTHS)
+    test = ewc(values, scale)
+    nu = test.degrees_of_freedom
+    correction = math.sqrt(2 / nu) * _gamma_ratio(nu / 2, (nu - 1) / 2)
+    return test.t_stat / math.sqrt(len(values)) * correction
 
 
 def stationary_bootstrap_indices(
@@ -165,32 +246,56 @@ def stationary_bootstrap_indices(
 
 
 def bootstrap_interval(
-    returns: ArrayLike, *, draws: int, mean_block: float, seed: int
+    returns: ArrayLike, *, draws: int, mean_block: float, seed: int, significance: float
 ) -> tuple[float, float]:
     """Percentile interval of the mean under the stationary bootstrap."""
     values = _series(returns)
     rng = np.random.default_rng(seed)
     indices = stationary_bootstrap_indices(len(values), draws, mean_block, rng)
     means = values[indices].mean(axis=1)
-    low, high = np.quantile(means, [SIGNIFICANCE / 2, 1 - SIGNIFICANCE / 2])
+    low, high = np.quantile(means, [significance / 2, 1 - significance / 2])
     return float(low), float(high)
 
 
-def minimum_detectable_effect(standard_error: float) -> float:
-    """Smallest true mean found with probability ``POWER`` by the two-sided test.
+def minimum_detectable_effect(
+    standard_error: float,
+    degrees_of_freedom: int,
+    *,
+    significance: float,
+    power: float,
+    universes: int,
+) -> float:
+    """Smallest true mean the EWC test finds with probability ``power``.
 
-    In the units of ``standard_error``.
+    The test is the harder Holm step, ``significance / universes`` two-sided,
+    and only the upper tail counts. ``delta`` is the noncentral-t shift that
+    gives the power, and ``c(nu) = E[s] / sigma`` turns the estimated standard
+    error into the true one: ``delta * standard_error / c(nu)``, in the units of
+    ``standard_error``.
     """
-    return float((norm.ppf(1 - SIGNIFICANCE / 2) + norm.ppf(POWER)) * standard_error)
+    nu = degrees_of_freedom
+    critical = float(student_t.ppf(1 - significance / (2 * universes), nu))
+    delta = float(brentq(lambda shift: nct.sf(critical, nu, shift) - power, *SHIFT_BRACKET))
+    bias = math.sqrt(2 / nu) * _gamma_ratio((nu + 1) / 2, nu / 2)
+    return delta * standard_error / bias
 
 
 def holm(p_values: ArrayLike) -> NDArray[np.float64]:
-    """Holm-adjusted p-values, in the order given."""
+    """Holm-adjusted p-values, in the order given.
+
+    A result is significant when its adjusted p-value is at most the
+    significance level of the settings file.
+    """
     values = _series(p_values, minimum=1, varying=False)
     if np.any((values < 0) | (values > 1)):
         raise ValueError("p-values must lie between 0 and 1")
     adjusted: NDArray[np.float64] = multipletests(values, method="holm")[1]
     return adjusted
+
+
+def _gamma_ratio(top: float, bottom: float) -> float:
+    """``Gamma(top) / Gamma(bottom)``, without overflow."""
+    return float(np.exp(gammaln(top) - gammaln(bottom)))
 
 
 def _series(values: ArrayLike, *, minimum: int = 2, varying: bool = True) -> NDArray[np.float64]:

@@ -43,7 +43,13 @@ cost_multipliers = [0.5, 1.0, 2.0]
 hac_lags = 12
 bootstrap_draws = 10000
 bootstrap_mean_block_months = 12
+# The decision test (EWC) uses floor(ewc_scale * months^(2/3)) cosine terms.
+ewc_scale = 0.4
 
 [decision]
-# HAC t-statistic the development-period difference must reach, after Holm.
-min_t_stat = 2.0
+# The development-period difference must have a Holm-adjusted two-sided p-value
+# of at most significance, over one test per universe.
+significance = 0.05
+universes = 2
+# Power at which the minimum detectable effect is stated.
+power = 0.80

@@ -88,11 +88,14 @@ class Statistics:
     hac_lags: int
     bootstrap_draws: int
     bootstrap_mean_block_months: int
+    ewc_scale: float
 
 
 @dataclass(frozen=True)
 class Decision:
-    min_t_stat: float
+    significance: float
+    power: float
+    universes: int
 
 
 @dataclass(frozen=True)

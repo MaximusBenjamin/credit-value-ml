@@ -63,6 +63,17 @@ def test_study_file_holds_the_planned_settings() -> None:
     assert config.statistics.hac_lags == 12
     assert config.statistics.bootstrap_draws == 10_000
     assert config.statistics.bootstrap_mean_block_months == 12
+    assert config.statistics.ewc_scale == 0.4
+    assert config.decision.significance == 0.05
+    assert config.decision.power == 0.80
+    assert config.decision.universes == 2
+
+
+def test_the_replaced_t_statistic_threshold_is_refused() -> None:
+    raw = _raw()
+    raw["decision"]["min_t_stat"] = 2.0
+    with pytest.raises(ConfigError, match=r"unknown key: decision\.min_t_stat"):
+        parse_config(raw)
 
 
 def test_period_lengths_match_the_plan() -> None:
