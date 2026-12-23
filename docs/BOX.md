@@ -66,6 +66,47 @@ is killed, and its log says so. `run` refuses to start with less than 28 GB of d
 The box also serves other projects. `box` changes nothing outside the project folder apart from its
 own `cvml-*` units and `cvml.slice`. Jobs should do the same.
 
+## Long jobs: completion marks and the supervisor
+
+The GPU stack can abort while Python shuts down, after the work is done. So for a long job the exit
+code alone proves nothing: a job is finished when every unit of work has a valid completion mark.
+
+A unit is the smallest part computed on its own: a folder of parquet tables, written and marked by
+`cvml.checkpoint.write_unit` and read with `load_unit`. Its mark `DONE.json` holds the key (commit,
+settings hash, input hash, folds digest) and the size and SHA-256 of every file.
+
+The job itself is a parent process that calls `cvml.supervise.supervise(units, command, root)` and
+exits with what it returns, so that `box logs -f` stays correct. It must not import PyTorch.
+`command` starts the worker, which computes the units named in the task file given as its last
+argument:
+
+```python
+task = read_task(sys.argv[-1])
+for unit in task.units:
+    write_unit(task.out / unit.name, unit.key, compute(unit.name, task.root))
+```
+
+- Run the worker directly (`[sys.executable, ...]`), not through a shell or `uv run`: the signal
+  that ends it is how a crash is told from an error.
+- A worker that dies by a signal is replaced for the missing units, and the last unit it finished
+  is recomputed and compared (relative difference at most 1e-6, value by value). An exit code with
+  units missing fails at once. So does a pool child that crashes, if the worker turns that into a
+  Python error.
+- It stops after 3 workers in a row that finished nothing, or 10 crashes in one run.
+- `<root>/run.json` records every worker and counts the crashes, over all runs.
+
+What the supervisor or a reader says, and what to do:
+
+| Message | Meaning | Then |
+|---|---|---|
+| `complete, aborted at exit` | all units are valid | nothing |
+| `made with another ...; refusing` | the folder holds units of another commit, settings or input | use another folder |
+| `does not match`, `has ... bytes` | a finished file was damaged | find the cause, remove that unit's folder, run again |
+| `marked as distrusted`, `DISTRUSTED.json` | a recomputation gave another result | find the cause, remove that unit's folder, run again |
+
+Folders starting with `.tmp-` are what a killed writer left and are never read; `.check-*` holds a
+recomputation that did not agree. Both may be deleted once no job is running.
+
 ## Folders
 
 ```
