@@ -11,6 +11,10 @@ Four deliberate mistakes are built beside it, to show that the limits catch them
 the return of month ``t`` itself, the return of month ``t + 2``, equal weights and
 ``sze`` as the weight, which is the market value at the signal date.
 
+**Holdout lock.** :func:`load_published` hides the publisher's returns of holdout
+months. Only :func:`rebuild` compares over the whole period, and it returns
+whole-period summaries, no monthly value.
+
 Run as ``python -m cvml.evaluate.reconcile``. It writes ``reconciliation.csv``,
 below ``$CVML_OUT/results`` in a job and into ``results/`` otherwise, and exits
 non-zero unless the rebuild passes and every mistake fails.
@@ -23,7 +27,13 @@ from pathlib import Path
 
 import polars as pl
 
-from cvml.data.calendar import account, month_index, published_signal_returns
+from cvml.config import load_config
+from cvml.data.calendar import (
+    account,
+    month_index,
+    published_signal_returns,
+    returns_locked,
+)
 from cvml.data.manifest import default_dir, load_manifest
 
 __all__ = [
@@ -34,6 +44,7 @@ __all__ = [
     "as_expected",
     "load_published",
     "long_short",
+    "rebuild",
     "reconcile",
     "variant_bonds",
 ]
@@ -66,8 +77,17 @@ def load_published(path: Path | None = None) -> pl.DataFrame:
     """The publisher's decile long-short returns for :data:`SIGNALS`.
 
     Columns ``month`` (the month the return is earned), ``signal``,
-    ``return_type`` and ``published``. All bonds, value-weighted.
+    ``return_type`` and ``published``. All bonds, value-weighted. ``published`` is
+    null in the months of a closed holdout; the rows stay.
     """
+    locked = returns_locked(pl.col("month"), load_config())
+    return _published_factors(path).with_columns(
+        published=pl.when(locked).then(None).otherwise("published")
+    )
+
+
+def _published_factors(path: Path | None = None) -> pl.DataFrame:
+    """The table of :func:`load_published` with every month. Knows nothing of the lock."""
     path = path or default_dir() / load_manifest()[_FACTOR_FILE].path
     table = (
         pl.scan_parquet(path)
@@ -236,6 +256,14 @@ def reconcile(panel: pl.DataFrame, published: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def rebuild() -> pl.DataFrame:
+    """The table of :func:`reconcile` on the real files, over the whole period.
+
+    It holds whole-period summaries only, no monthly value.
+    """
+    return reconcile(published_signal_returns(SIGNALS), _published_factors())
+
+
 def as_expected(result: pl.DataFrame) -> pl.Expr:
     """True where the rebuild passes, and where a mistake misses its limit.
 
@@ -264,8 +292,7 @@ def _output_path() -> Path:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
-    panel = published_signal_returns(SIGNALS)
-    result = reconcile(panel, load_published())
+    result = rebuild()
     path = _output_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     result.write_csv(path, float_precision=8)

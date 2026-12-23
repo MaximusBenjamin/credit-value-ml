@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import inspect
 import json
 import logging
 import re
@@ -8,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from functools import cache
 from pathlib import Path
+from types import ModuleType
 
 import polars as pl
 import pytest
@@ -16,7 +18,8 @@ from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
 from cvml.config import Month, load_config
-from cvml.data import calendar
+from cvml.data import calendar, daily, equity, panel
+from cvml.evaluate import reconcile
 from cvml.synthetic import SyntheticSettings, generate
 
 CONFIG = load_config()
@@ -336,7 +339,13 @@ GUARDED_FILES = {
     # Other files with bond returns of every month: nothing reads them.
     "returns_alt": {_MANIFEST},
     "mmn_price_based": {_MANIFEST},
+    # The publisher's factor returns.
+    "single_sort": {_RECONCILE, _MANIFEST},
 }
+# The raw folder written out, as a part of a path, and the variable that leads to it.
+_RAW_FOLDER = re.compile(r"(?:^|/)raw(?:/|$)|data/raw")
+_ROOT_VARIABLE = "CVML_ROOT"
+_NAMING_THE_ROOT = {_MANIFEST, _PANEL, "scripts/box"}
 
 
 def _used(source: str, guarded: dict[str, set[str]]) -> tuple[set[str], list[str]]:
@@ -368,8 +377,8 @@ def _used(source: str, guarded: dict[str, set[str]]) -> tuple[set[str], list[str
         ):
             text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
             strings.append(text)
-    # A name fetched with getattr is a string.
-    names.update(text for text in strings if text in guarded)
+    # A name fetched with getattr is a string, and SQL names its reader inside one.
+    names.update(word for text in strings for word in re.findall(r"\w+", text) if word in guarded)
     return names, strings
 
 
@@ -425,7 +434,12 @@ def _borrowed(source: str, where: str, modules: set[str]) -> set[str]:
 
 
 def _trespasses(repository: Path) -> list[str]:
-    """Every use in ``src/`` and ``scripts/`` of what that file may not touch."""
+    """Every use in ``src/`` and ``scripts/`` of what that file may not touch.
+
+    It stops accidents, not intent. It does not see a name built from pieces, a module
+    under a second name (``d = daily; d._read_days``), a file reader it does not list,
+    or code outside those two folders.
+    """
     modules: set[str] = set()
     defined: dict[str, set[str]] = {}
     for path in (repository / "src").rglob("*.py"):
@@ -463,6 +477,10 @@ def _trespasses(repository: Path) -> list[str]:
             for part, allowed in GUARDED_FILES.items()
             if where not in allowed and any(part in text for text in strings)
         )
+        if where != _MANIFEST and any(_RAW_FOLDER.search(text) for text in strings):
+            found.add(f"{where}: raw folder")
+        if where not in _NAMING_THE_ROOT and any(_ROOT_VARIABLE in text for text in strings):
+            found.add(f"{where}: {_ROOT_VARIABLE}")
     return sorted(found)
 
 
@@ -544,6 +562,55 @@ def _plant(repository: Path, where: str, code: str) -> None:
     target.write_text(f"{before}\n{code}\n" if before else f"{code}\n")
 
 
+_MODEL = "src/cvml/models/protocol.py"
+_SCRIPT = "scripts/new.py"
+# The fixed list of test case C20: where each is planted, the code and what is found.
+PLANTED = {
+    "P1": (
+        _MODEL,
+        "from cvml.data.calendar import published_signal_returns",
+        ["published_signal_returns"],
+    ),
+    "P2": (_MODEL, "from cvml.data.daily import raw_daily_path", ["raw_daily_path"]),
+    "P3_import": (_MODEL, "from cvml.data.daily import _read_days", ["_read_days"]),
+    "P3_attribute": (_MODEL, "from cvml.data import daily\ndaily._read_days", ["_read_days"]),
+    "P4": (
+        _MODEL,
+        "from cvml.evaluate.reconcile import _published_factors",
+        ["_published_factors"],
+    ),
+    "P5": (_MODEL, "import polars as pl\npl.read_parquet(path)", ["read_parquet"]),
+    "P6": (
+        _MODEL,
+        """import polars as pl\npl.sql("SELECT prfull FROM read_parquet('x/*.parquet')")""",
+        ["read_parquet"],
+    ),
+    "P7": (_SCRIPT, 'default_dir().rglob("*.parquet")', ["default_dir"]),
+    "P8_variable": (
+        _SCRIPT,
+        'Path(os.environ["CVML_ROOT"]) / "data" / "raw"',
+        ["CVML_ROOT", "raw folder"],
+    ),
+    "P8_written_out": (_SCRIPT, 'Path("data/raw").rglob("*.parquet")', ["raw folder"]),
+    "P9_monthly": (_MODEL, 'p = "main_panel_2026.parquet"', ["main_panel"]),
+    "P9_daily": (_MODEL, 'p = "stage1_daily_panel_2026.parquet"', ["daily_panel"]),
+    "P9_factors": (_MODEL, 'p = "single_sort_extended_2026.parquet"', ["single_sort"]),
+}
+
+
+@pytest.mark.parametrize(("where", "code", "what"), PLANTED.values(), ids=PLANTED.keys())
+def test_C20_a_planted_trespass_is_found(
+    tmp_path: Path, where: str, code: str, what: list[str]
+) -> None:
+    _plant(tmp_path, where, code)
+    assert _trespasses(tmp_path) == [f"{where}: {name}" for name in what]
+
+
+def test_C20_a_harmless_text_is_not_reported(tmp_path: Path) -> None:
+    _plant(tmp_path, _MODEL, 'note = "raw values kept"')
+    assert _trespasses(tmp_path) == []
+
+
 @pytest.mark.parametrize("name", OPENERS)
 def test_C20_no_other_module_opens_a_data_file(tmp_path: Path, name: str) -> None:
     where = "src/cvml/models/new.py"
@@ -596,6 +663,52 @@ def test_C20_the_record_is_the_one_under_results() -> None:
     assert 'parents[3] / "results" / "HOLDOUT_OPENED.json"' in source.read_text()
 
 
+def _factor_file(folder: Path) -> Path:
+    """An artificial file of published factor returns, 2018-11 to 2020-03."""
+    months = [(2018, 11), (2018, 12), *((2019, m) for m in range(1, 13))]
+    months += [(2020, 1), (2020, 2), (2020, 3)]
+    keys = [
+        (datetime(year, month, 28), signal, return_type)
+        for year, month in months
+        for signal in reconcile.SIGNALS
+        for return_type in reconcile.RETURN_TYPES
+    ]
+    path = folder / "factors.parquet"
+    pl.DataFrame(
+        {
+            "date": [date for date, _, _ in keys],
+            "factor": [signal for _, signal, _ in keys],
+            "return_type": [return_type for _, _, return_type in keys],
+            "rating_type": ["all"] * len(keys),
+            "leg": ["ls"] * len(keys),
+            "weighting": ["vw"] * len(keys),
+            "num_portfolios": [10] * len(keys),
+            "return": [0.001 * (date.month + 1) for date, _, _ in keys],
+        }
+    ).write_parquet(path)
+    return path
+
+
+def test_C20_published_factor_returns_are_locked(closed_holdout: Path, tmp_path: Path) -> None:
+    path = _factor_file(tmp_path)
+    per_month = len(reconcile.SIGNALS) * len(reconcile.RETURN_TYPES)
+    closed = reconcile.load_published(path)
+    assert closed.height == 17 * per_month
+    open_ = closed.filter(pl.col("month") <= DEVELOPMENT_END)
+    late = closed.filter(pl.col("month") > DEVELOPMENT_END)
+    assert open_.height == 2 * per_month and open_["published"].null_count() == 0
+    assert late.height == 15 * per_month and late["published"].null_count() == late.height
+
+    closed_holdout.write_text("{}")
+    with pytest.raises(calendar.HoldoutRecordError):
+        reconcile.load_published(path)
+
+    closed_holdout.write_text(_record())
+    opened = reconcile.load_published(path)
+    assert opened.height == closed.height and opened["published"].null_count() == 0
+    assert_frame_equal(opened.drop("published"), closed.drop("published"))
+
+
 def test_C20_functions_without_returns_serve_none() -> None:
     panel = _around_holdout()
     for table in (calendar.next_month_status(panel), calendar.default_events(panel)):
@@ -636,22 +749,67 @@ def test_C20_published_signal_returns_cover_the_whole_period(tmp_path: Path) -> 
     assert_frame_equal(one, result.select(one.columns))
 
 
+def _public_functions(module: ModuleType) -> set[str]:
+    """``module.name`` of every public function: listed in ``__all__`` or defined there."""
+    listed = {name for name in module.__all__ if callable(getattr(module, name))}
+    defined = {
+        name
+        for name, value in vars(module).items()
+        if inspect.isfunction(value)
+        and value.__module__ == module.__name__
+        and not name.startswith("_")
+    }
+    errors = {"HoldoutRecordError", "RowAccountError"}
+    short = module.__name__.rsplit(".", 1)[-1]
+    return {f"{short}.{name}" for name in (listed | defined) - errors}
+
+
 def test_C20_every_public_function_is_accounted_for() -> None:
     """A new public function must be placed here, so that someone checks what it serves."""
-    public = {name for name in calendar.__all__ if callable(getattr(calendar, name))} - {
-        "HoldoutRecordError",
-        "RowAccountError",
+    public = set().union(*map(_public_functions, (calendar, daily, equity, panel, reconcile)))
+    # Hide every value after the development period while the holdout is closed.
+    locked = {
+        "calendar.forward_returns",
+        "daily.convexity_check",
+        "daily.period_spreads",
+        "panel.build_panel",
+        "panel.load_panel",
+        "reconcile.load_published",
     }
-    locked = {"forward_returns"}
-    published_only = {"published_signal_returns"}
-    no_returns = {
-        "account",
-        "default_events",
-        "holdout_opened",
-        "month_index",
-        "next_month_status",
-        "raw_panel_path",
-        "returns_locked",
-        "settings_hash",
+    # Cover the whole period, for the reconciliation only. The scan limits who may
+    # use the first; the second returns summaries.
+    reconciliation = {"calendar.published_signal_returns", "reconcile.rebuild"}
+    # Serve no bond return, price, yield, credit spread or factor return of a
+    # holdout month: paths, counts, bid-ask spreads, stock signals, whole-period
+    # summaries, and calculations on a table the caller already has.
+    no_locked_value = {
+        "calendar.account",
+        "calendar.default_events",
+        "calendar.holdout_opened",
+        "calendar.month_index",
+        "calendar.next_month_status",
+        "calendar.raw_panel_path",
+        "calendar.returns_locked",
+        "calendar.settings_hash",
+        "daily.cost_summary",
+        "daily.dealer_spread_by_year",
+        "daily.estimate_convexity",
+        "daily.half_spreads",
+        "daily.main",
+        "daily.raw_daily_path",
+        "daily.spread_coverage",
+        "equity.attach_equity",
+        "equity.coverage",
+        "equity.load_stock",
+        "equity.main",
+        "equity.stock_path",
+        "panel.default_derived_dir",
+        "reconcile.as_expected",
+        "reconcile.long_short",
+        "reconcile.main",
+        "reconcile.reconcile",
+        "reconcile.variant_bonds",
     }
-    assert public == locked | published_only | no_returns
+    groups = (locked, reconciliation, no_locked_value)
+    assert public == set().union(*groups)
+    assert sum(map(len, groups)) == len(public), "a function is in two groups"

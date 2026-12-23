@@ -11,6 +11,11 @@ Rules for everyone who builds or tests this project. Read them before your task.
    thousand dollars and `sze` in million dollars. Names carry units when they differ.
 5. Every input states when it was known. Use only registered inputs.
 6. No holdout returns before the holdout is opened. The loader blocks them; do not bypass it.
+   The lock is in the code: every public function hides holdout values until the holdout is opened.
+   A test also scans `src/` and `scripts/` for names that lead to the raw files. The scan stops
+   accidents, not intent. It does not see a name built from pieces, a module under a second name
+   (`d = daily; d._read_days`), a file reader it does not list, or code outside those two folders.
+   Whoever reviews a change checks that it opens no data file outside the data modules.
 7. No setting is chosen by looking at a return.
 8. All randomness has a seed from `config/study.toml`. Never use Python's `hash()` for a seed: it
    changes between runs.

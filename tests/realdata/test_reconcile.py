@@ -14,7 +14,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
-from cvml.data import calendar
 from cvml.evaluate import reconcile
 
 real = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
@@ -22,8 +21,7 @@ real = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is 
 
 @pytest.fixture(scope="module")
 def result() -> pl.DataFrame:
-    panel = calendar.published_signal_returns(reconcile.SIGNALS)
-    table = reconcile.reconcile(panel, reconcile.load_published())
+    table = reconcile.rebuild()
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200, float_precision=6):
         print(f"\n{table}")
     return table
