@@ -1,0 +1,51 @@
+# The raw files of the study, one table each. Read by cvml.data.manifest.
+#
+# path     where the file goes below the raw data folder (data/raw/)
+# url      the publisher's copy, pinned to one commit of its repository
+# size     bytes
+# sha256   of the whole file; equals the publisher's record for that commit
+# licence  SPDX identifier
+#
+# See docs/DATA.md for sources, attribution and citations.
+
+[[files]]
+path = "osbap/a287eef0/monthly/monthly_main/main_panel_2026.parquet"
+url = "https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds/resolve/a287eef0d09d12bd37d9d176fb9e39d6389b6e8a/monthly/monthly_main/main_panel_2026.parquet"
+size = 1276568282
+sha256 = "64bf67fc6eeb5b89323576e024da436a7f80d07ce9cdb6ba9f9808576cfd035a"
+licence = "CC-BY-4.0"
+
+[[files]]
+path = "osbap/a287eef0/daily/daily_panel/stage1_daily_panel_2026.parquet"
+url = "https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds/resolve/a287eef0d09d12bd37d9d176fb9e39d6389b6e8a/daily/daily_panel/stage1_daily_panel_2026.parquet"
+size = 1889077120
+sha256 = "1972c1be8c717b1234412175ea90cbfb5e7c1d01375e0956585e5cc4568beb29"
+licence = "CC-BY-4.0"
+
+[[files]]
+path = "osbap/a287eef0/factors/factors_single_panel/single_sort_extended_2026.parquet"
+url = "https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds/resolve/a287eef0d09d12bd37d9d176fb9e39d6389b6e8a/factors/factors_single_panel/single_sort_extended_2026.parquet"
+size = 71601160
+sha256 = "20000169afe1a185d943332d8fe14ebe8c5879f295e8ec7f3ce05d17c7fbac83"
+licence = "CC-BY-4.0"
+
+[[files]]
+path = "osbap/a287eef0/monthly/monthly_additional/mmn_price_based_signals_2026.parquet"
+url = "https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds/resolve/a287eef0d09d12bd37d9d176fb9e39d6389b6e8a/monthly/monthly_additional/mmn_price_based_signals_2026.parquet"
+size = 402440016
+sha256 = "76c5dbaa0ef605053fdd07ad52c750a4d70ed261ad8fcdfc43001af3304817e8"
+licence = "CC-BY-4.0"
+
+[[files]]
+path = "osbap/a287eef0/monthly/monthly_additional/returns_alt_2026.parquet"
+url = "https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds/resolve/a287eef0d09d12bd37d9d176fb9e39d6389b6e8a/monthly/monthly_additional/returns_alt_2026.parquet"
+size = 47453270
+sha256 = "0913ad41562f359e487d65bcc3aae58c98a544cdc0250ce976b0b062961ebc86"
+licence = "CC-BY-4.0"
+
+[[files]]
+path = "osap/ad1dfba5/Predictors.parquet"
+url = "https://huggingface.co/datasets/OpenSourceAP/CrossSection/resolve/ad1dfba5a6d80c4ce53ce6b8127f5a949dda1e40/Firm%20Level%20Characteristics/Predictors.parquet"
+size = 1934347395
+sha256 = "8ed1aae86e820bfe0233dcc49d8bee057e087c64afabd3a15dbe016d96171edd"
+licence = "CC-BY-4.0"
