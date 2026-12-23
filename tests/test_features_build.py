@@ -32,11 +32,24 @@ def closed_holdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(calendar, "HOLDOUT_RECORD", tmp_path / "HOLDOUT_OPENED.json")
 
 
+# The artificial data has no gaps in these, and a fill would then change nothing.
+HOLED_BOND = ("dvol", "rvol")
+HOLED_STOCK = ("RealizedVol", "Beta")
+
+
 @cache
 def _world() -> tuple[pl.DataFrame, pl.DataFrame]:
-    """The raw artificial panel and stock file."""
+    """The raw artificial panel and stock file, with random holes in four inputs."""
     world = generate(SyntheticSettings(n_issuers=40, n_months=30, gap_rate=0.1), seed=11)
-    return world.panel, world.stock
+    rng = np.random.default_rng(CONFIG.base_seed)
+
+    def holed(table: pl.DataFrame, names: Sequence[str]) -> pl.DataFrame:
+        return table.with_columns(
+            pl.when(pl.lit(pl.Series(rng.random(table.height) >= 0.25))).then(name).alias(name)
+            for name in names
+        )
+
+    return holed(world.panel, HOLED_BOND), holed(world.stock, HOLED_STOCK)
 
 
 def _load(raw_panel: pl.DataFrame, raw_stock: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -65,7 +78,6 @@ def _panel(rows: Sequence[dict[str, Any]]) -> pl.DataFrame:
         "hy": False,
         "eligible": True,
         "permno": None,
-        "md_dur": 5.0,
         "tmat": 8.0,
         "age": 2.0,
         "fce_val": 500_000,
@@ -111,7 +123,7 @@ def _no_stock(rows: Sequence[tuple[int, int, float | None]] = ()) -> pl.DataFram
 
 
 def test_the_registry_is_section_4_3_and_nothing_else() -> None:
-    bond = ["log_md_dur", "log_tmat", "log_age", "log_fce_val", "call", "144a"]
+    bond = ["log_tmat", "log_age", "log_fce_val", "call", "144a"]
     bond += ["spc_rat", "mdc_rat", "ff17num"]
     risk = ["dvol", "rvol", "vol12"]
     assert bond + risk + list(equity.EQUITY_SIGNALS) + list(equity.ACCOUNT_SIGNALS) == NAMES
@@ -119,8 +131,8 @@ def test_the_registry_is_section_4_3_and_nothing_else() -> None:
         assert (entry.table == "stock") == (entry.name in equity.SIGNALS), entry.name
         assert entry.lag == (1 if entry.name in (*equity.SIGNALS, "vol12") else 0), entry.name
     sources = {name for e in registry.REGISTRY if e.table == "panel" for name in e.source}
+    assert len(NAMES) == 27
     assert sources == {
-        "md_dur",
         "tmat",
         "age",
         "fce_val",
@@ -157,17 +169,80 @@ BANNED_NAMES = [
     "sze",
     "mcap_e",
     "spd_abs",
+    "spd_rel",
+    "md_dur",
+    "log_md_dur",
+    "mac_dur",
+    "mod_dur",
+    "md_dur_raw",
+    "convx",
+    "convexity",
+    "credit_spread",
+    "Spread",
+    "yield",
+    "ytm_yield",
+    "oas",
+    "oas_bp",
+    "log_cs",
+    "next_ret_vw",
+    "next_ret_type",
+    "ret_type",
+    "status",
 ]
 
 
 @pytest.mark.parametrize("name", BANNED_NAMES)
 def test_C23_a_banned_name_cannot_be_registered(name: str) -> None:
+    registry.Input("harmless", "panel", ("tmat",))  # so that only the name below can be refused
     with pytest.raises(registry.BannedInput):
-        registry.Input(name, "panel", ("md_dur",))
+        registry.Input(name, "panel", ("tmat",))
     with pytest.raises(registry.BannedInput):
         registry.Input("harmless", "panel", (name,))
     with pytest.raises(registry.BannedInput):
         registry.Input("harmless", "panel", ("tret", name), "vol12", lag=1)
+
+
+@pytest.mark.parametrize("name", ["ret_vw", "RET_VW", "ret_vw_bgn", "tret", "rfret"])
+def test_C23_a_return_of_month_t_cannot_be_registered(name: str) -> None:
+    with pytest.raises(registry.BannedInput, match="only through vol12"):
+        registry.Input("harmless", "panel", (name,))
+    with pytest.raises(registry.BannedInput, match="only through vol12"):
+        registry.Input("harmless", "panel", (name,), lag=1)
+    with pytest.raises(registry.BannedInput, match="only through vol12"):
+        registry.Input("harmless", "panel", (name,), "vol12")
+
+
+def test_C23_vol12_without_a_lag_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(registry.BannedInput, match="only through vol12"):
+        registry.Input("vol12", "panel", ("ret_vw", "tret"), "vol12", lag=0)
+    registry.Input("vol12", "panel", ("ret_vw", "tret"), "vol12", lag=1)
+    # Building checks the same rule, for an entry that was changed after it was made.
+    entry = copy.copy(next(e for e in registry.REGISTRY if e.name == "vol12"))
+    object.__setattr__(entry, "lag", 0)
+    others = tuple(e for e in registry.REGISTRY if e.name != "vol12")
+    monkeypatch.setattr(build, "REGISTRY", (*others, entry))
+    with pytest.raises(registry.BannedInput, match="only through vol12"):
+        build.build_features(_panel([{"cusip": "a", "t": 1}]), _no_stock())
+
+
+# Columns of the raw panel that hold a spread, yield, price, duration or published value.
+REPRICED = ("cs", "ytm", "md_dur", "convx", "bbtm", "sze", "mcap_s", "mcap_e")
+REPRICED += ("val_hz", "val_hz_dts", "val_ipr", "val_ipr_dts")
+
+
+def test_C23_repricing_changes_nothing() -> None:
+    raw_panel, raw_stock = _world()
+    rng = np.random.default_rng(CONFIG.base_seed)
+    repriced = raw_panel.with_columns(
+        pl.Series(name, rng.uniform(0.01, 90.0, raw_panel.height)).cast(raw_panel.schema[name])
+        for name in REPRICED
+    )
+    for name in REPRICED:
+        assert not repriced[name].equals(raw_panel[name]), name
+    before, after = _build(raw_panel, raw_stock), _build(repriced, raw_stock)
+    assert_frame_equal(before, after, check_exact=True)
+    assert_frame_equal(build.tree_inputs(before), build.tree_inputs(after), check_exact=True)
+    assert_frame_equal(build.linear_inputs(before), build.linear_inputs(after), check_exact=True)
 
 
 @pytest.mark.parametrize("field", ["name", "source"])
@@ -180,7 +255,7 @@ def test_C23_building_fails_on_a_banned_name(monkeypatch: pytest.MonkeyPatch, fi
 
 
 def test_a_name_registered_twice_raises() -> None:
-    with pytest.raises(ValueError, match="twice: log_md_dur"):
+    with pytest.raises(ValueError, match="twice: log_tmat"):
         registry.check_inputs((*registry.REGISTRY, registry.REGISTRY[0]))
 
 
@@ -206,12 +281,11 @@ def test_logs_and_the_maturity_cap() -> None:
         _no_stock(),
     )
     assert table["log_tmat"].to_list() == [math.log(40.0)] * 2
-    assert table["log_md_dur"].to_list() == [math.log(5.0)] * 2
     assert table["log_age"].to_list() == [math.log(2.0)] * 2
     assert table["log_fce_val"].to_list() == [math.log(500_000)] * 2
 
 
-@pytest.mark.parametrize("column", ["md_dur", "tmat", "age", "fce_val"])
+@pytest.mark.parametrize("column", ["tmat", "age", "fce_val"])
 def test_a_logarithm_of_zero_raises(column: str) -> None:
     with pytest.raises(ValueError, match=column):
         build.build_features(_panel([{"cusip": "a", "t": 1, column: 0}]), _no_stock())
@@ -268,26 +342,35 @@ def _scrambled(t: int, rng: np.random.Generator) -> tuple[pl.DataFrame, pl.DataF
     return scrambled, stock
 
 
+def _cut(t: int) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """The world without the rows after month ``t``, and without the stock rows from ``t`` on."""
+    raw_panel, raw_stock = _world()
+    stamp = pl.col("yyyymm") // 100 * 12 + pl.col("yyyymm") % 100
+    return raw_panel.filter(calendar.month_index("date") <= t), raw_stock.filter(stamp < t)
+
+
+FORMS = {"table": lambda f: f, "tree": build.tree_inputs, "linear": build.linear_inputs}
+
+
 def test_C21_the_future_does_not_change_any_input() -> None:
     rng = np.random.default_rng(CONFIG.base_seed)
     before = _build(*_world())
+    for name in (*HOLED_BOND, *HOLED_STOCK):
+        assert 0.1 < before[name].null_count() / before.height < 0.6, name
     months = sorted(before["month"].unique())
     for t in rng.choice(months[8:-4], size=5, replace=False).tolist():
-        after = _build(*_scrambled(t, rng))
         past = pl.col("month") <= t
-        for name, form in (
-            ("table", lambda f: f),
-            ("tree", build.tree_inputs),
-            ("linear", build.linear_inputs),
-        ):
-            old = form(before).filter(before["month"] <= t)
-            new = form(after).filter(after["month"] <= t)
-            assert old.height > 0, name
-            assert_frame_equal(old, new, check_exact=True)
+        noisy = _build(*_scrambled(t, rng))
+        for after in (noisy, _build(*_cut(t))):
+            for name, form in FORMS.items():
+                old = form(before).filter(before["month"] <= t)
+                new = form(after).filter(after["month"] <= t)
+                assert old.height > 0, name
+                assert_frame_equal(old, new, check_exact=True)
         # The noise reached every input, so the check above could have failed.
-        assert_frame_equal(before.filter(past).select(build.KEYS), after.filter(past)[build.KEYS])
+        assert_frame_equal(before.filter(past).select(build.KEYS), noisy.filter(past)[build.KEYS])
         for name in NAMES:
-            assert not before.filter(~past)[name].equals(after.filter(~past)[name]), name
+            assert not before.filter(~past)[name].equals(noisy.filter(~past)[name]), name
 
 
 def test_C22_vol12_ignores_the_return_of_its_own_and_later_months() -> None:
@@ -376,6 +459,16 @@ def test_C25_missing_inputs_keep_the_row() -> None:
     assert linear["DolVol_missing"].to_list() == [1.0, 1.0]
     assert (linear["Beta"][0], linear["Beta_missing"][0]) == (0.0, 0.0)
     assert tree["Beta"][0] == 1.5
+
+
+def test_C25_a_hole_is_not_filled_from_the_month_before_or_after() -> None:
+    values = (0.01, None, 0.03)
+    rows = [{"cusip": "a", "t": t, "dvol": v} for t, v in enumerate(values, start=1)]
+    table = build.build_features(_panel(rows), _no_stock())
+    assert build.tree_inputs(table)["dvol"].to_list() == list(values)
+    linear = build.linear_inputs(table)
+    assert linear["dvol"].to_list() == [0.0, 0.0, 0.0]
+    assert linear["dvol_missing"].to_list() == [0.0, 1.0, 0.0]
 
 
 def test_linear_ranks_by_hand() -> None:

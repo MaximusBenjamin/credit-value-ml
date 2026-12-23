@@ -4,6 +4,13 @@
 model. :data:`BANNED` names what must never be an input because it contains the
 spread or price being explained, or looks ahead. An :class:`Input` with a banned
 name or source cannot be made, and building checks the list again.
+
+Duration is not an input. The published modified duration is calculated at the
+bond's own current yield, so together with maturity it gives away the spread to
+a model that can learn their interaction.
+
+A return may enter only through ``vol12``, with a lag of at least one month: the
+return of a row's own month ends after its signal day.
 """
 
 from collections.abc import Iterable, Sequence
@@ -28,8 +35,17 @@ BANNED = (
     "dcs*",
     "bbtm",
     "val_*",
-    # Anything built from duration times spread.
+    "*spread*",
+    "*yield*",
+    "oas*",
+    "*_cs",
+    # Anything built from duration times spread, and duration and convexity,
+    # which are calculated at the bond's own yield.
     "*dts*",
+    "*dur",
+    "*dur_*",
+    "convx*",
+    "convexity",
     # Prices and amounts valued at a price.
     "*price*",
     "pr",
@@ -37,17 +53,23 @@ BANNED = (
     "prc_*",
     "sze",
     "mcap_*",
-    "spd_abs",
-    # One month ahead.
+    "spd_*",
+    # One month ahead, and what the next month decides.
     "lib",
     "libd",
+    "next_*",
+    "ret_type",
+    "status",
     # Price-based signals without the publisher's noise adjustment.
     "*_mmn",
 )
 
+# Source columns that hold a return: only for ``vol12``, and only from the past.
+_RETURNS = ("ret_*", "tret", "rfret")
+
 
 class BannedInput(ValueError):
-    """A name that must never be a model input."""
+    """A column that must never be a model input, or not in this way."""
 
 
 @dataclass(frozen=True)
@@ -72,23 +94,39 @@ class Input:
     categorical: bool = False
 
     def __post_init__(self) -> None:
-        refuse_banned((self.name, *self.source))
+        _refuse(self)
 
 
 def refuse_banned(names: Iterable[str]) -> None:
     """Raise :class:`BannedInput` if any of ``names`` is on the banned list."""
-    found = [n for n in names if any(fnmatchcase(n.lower(), pattern) for pattern in BANNED)]
+    found = [name for name in names if _matches(name, BANNED)]
     if found:
         raise BannedInput(f"banned as a model input: {', '.join(found)}")
 
 
 def check_inputs(inputs: Sequence[Input]) -> None:
-    """Raise on a banned name or source, or on a name used twice."""
-    refuse_banned(name for entry in inputs for name in (entry.name, *entry.source))
+    """Raise on a banned name or source, a misused return, or a name used twice."""
+    for entry in inputs:
+        _refuse(entry)
     names = [entry.name for entry in inputs]
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
         raise ValueError(f"inputs registered twice: {', '.join(repeated)}")
+
+
+def _matches(name: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatchcase(name.lower(), pattern) for pattern in patterns)
+
+
+def _refuse(entry: Input) -> None:
+    """Raise :class:`BannedInput` if ``entry`` may not be an input."""
+    refuse_banned((entry.name, *entry.source))
+    returns = [name for name in entry.source if _matches(name, _RETURNS)]
+    if returns and not (entry.transform == "vol12" and entry.lag >= 1):
+        raise BannedInput(
+            f"{entry.name}: a return ({', '.join(returns)}) enters only through vol12 "
+            "with a lag of at least 1"
+        )
 
 
 def _bond(*names: str) -> tuple[Input, ...]:
@@ -103,7 +141,6 @@ def _stock(*names: str) -> tuple[Input, ...]:
 
 REGISTRY: tuple[Input, ...] = (
     # Bond.
-    Input("log_md_dur", "panel", ("md_dur",), "log"),
     Input("log_tmat", "panel", ("tmat",), "log_capped"),
     Input("log_age", "panel", ("age",), "log"),
     Input("log_fce_val", "panel", ("fce_val",), "log"),
