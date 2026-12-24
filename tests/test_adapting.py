@@ -31,6 +31,8 @@ TRIALS = [[1.0, 0.5, 0.55], [0.4, 0.8, 0.45], [0.6, 0.65, 0.3]]
 SWAPPED = [{1: 0.7, 2: 0.8}, {0: 0.5, 2: 0.6}, {0: 0.45, 1: 0.36}]
 FIXED = [0.55, 0.45, 0.5]
 BEST = [1, 0, 2]
+# Of the new fits of the trials, by date. Only those of BEST may be read.
+REFITTED = [[9.0, 0.6, 9.0], [0.5, 9.0, 9.0], [9.0, 9.0, 0.35]]
 
 
 @pytest.fixture(autouse=True)
@@ -85,10 +87,24 @@ def _tables(shared: bool = True) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFra
     )
 
 
+def _own(losses: list[list[float]] = REFITTED) -> pl.DataFrame:
+    """The new fits of the hand example: every trial, both universes."""
+    return pl.DataFrame(
+        [
+            row
+            for universe in UNIVERSES
+            for d, date in enumerate(DATES)
+            for trial, loss in enumerate(losses[d])
+            for row in _by_issuer({"universe": universe, "date": date, "trial": trial}, loss)
+        ]
+    )
+
+
 def test_C91_own_date_advantage_by_hand() -> None:
     _, issuers, swap = _tables()
-    by_date = adapting.advantage_by_date(issuers, swap, CONFIG)
-    expected = [0.75 - 0.5, 0.55 - 0.4, 0.405 - 0.3]
+    by_date = adapting.advantage_by_date(issuers, swap, _own(), CONFIG)
+    # Trials 1, 0 and 2 win on half A; their loss on half B is that of the new fit.
+    expected = [0.75 - 0.6, 0.55 - 0.5, 0.405 - 0.35]
     for universe in UNIVERSES:
         found = by_date.filter(universe=universe).sort("date")
         assert found["date"].to_list() == DATES
@@ -107,21 +123,22 @@ def test_C91_retuned_fixed_and_hindsight_losses_by_hand(
     np.testing.assert_allclose(found["value"], [0.4, 0.5, hindsight], rtol=0, atol=1e-12)
 
 
-def _random_tables(seed: int) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """``issuers`` and ``swap`` with its own loss for every issuer."""
+def _random_tables(seed: int) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """``issuers``, ``swap`` and ``own`` with their own loss for every issuer."""
     rng = np.random.default_rng(seed)
     _, issuers, swap = _tables()
     return tuple(  # type: ignore[return-value]
         table.with_columns(loss_sum=pl.col("rows") * pl.Series(rng.gamma(2.0, size=table.height)))
-        for table in (issuers, swap)
+        for table in (issuers, swap, _own())
     )
 
 
 @settings(max_examples=20, deadline=None)
 @given(seed=st.integers(0, 2**32 - 1))
 def test_C91_advantage_equals_an_independent_loop(seed: int) -> None:
-    issuers, swap = _random_tables(seed)
-    by_date = adapting.advantage_by_date(issuers, swap, CONFIG)
+    issuers, swap, refits = _random_tables(seed)
+    by_date = adapting.advantage_by_date(issuers, swap, refits, CONFIG)
+    fits = adapting.own_fits(issuers, CONFIG)
     for universe in UNIVERSES:
         for date in DATES:
             text = f"swap|{universe}|{date}|{CONFIG.base_seed}"
@@ -133,7 +150,7 @@ def test_C91_advantage_equals_an_independent_loop(seed: int) -> None:
                 for other in DATES
                 if other != date
             ]
-            values = []
+            values, winners = [], set()
             for half in halves:
                 first, second = pl.Series(half), pl.Series(~half)
 
@@ -143,7 +160,11 @@ def test_C91_advantage_equals_an_independent_loop(seed: int) -> None:
 
                 best = min(range(3), key=lambda t: loss(own[t], first))
                 swapped = np.mean([loss(table, second) for table in others])
-                values.append(swapped - loss(own[best], second))
+                new = refits.filter(universe=universe, date=date, trial=best).sort("issuer_group")
+                values.append(swapped - loss(new, second))
+                winners.add(best)
+            refitted = {key[2] for key in fits.values() if key[:2] == (universe, date)}
+            assert refitted == winners
             found = by_date.filter(universe=universe, date=date)["advantage"][0]
             assert found == pytest.approx(np.mean(values), abs=1e-12)
 
@@ -152,14 +173,16 @@ def test_C91_advantage_equals_an_independent_loop(seed: int) -> None:
 @given(seed=st.integers(0, 2**32 - 1))
 def test_C91_row_order_changes_nothing(seed: int) -> None:
     trials, _, _ = _tables()
-    issuers, swap = _random_tables(seed)
-    shuffled = [t.sample(t.height, shuffle=True, seed=seed % 1000) for t in (trials, issuers, swap)]
+    issuers, swap, own = _random_tables(seed)
+    shuffled = [
+        t.sample(t.height, shuffle=True, seed=seed % 1000) for t in (trials, issuers, swap, own)
+    ]
     assert_frame_equal(
-        adapting.advantage_by_date(shuffled[1], shuffled[2], CONFIG),
-        adapting.advantage_by_date(issuers, swap, CONFIG),
+        adapting.advantage_by_date(*shuffled[1:], CONFIG),
+        adapting.advantage_by_date(issuers, swap, own, CONFIG),
     )
     assert_frame_equal(
-        adapting.mean_losses(*shuffled, SPACE),
+        adapting.mean_losses(*shuffled[:3], SPACE),
         adapting.mean_losses(trials, issuers, swap, SPACE),
     )
 
@@ -192,7 +215,82 @@ def test_swap_table_that_cannot_be_compared_is_refused(fault: str) -> None:
     else:
         swap = pl.concat([swap, swap.head(8).with_columns(source=pl.col("date"))])
     with pytest.raises(ValueError, match=r"2007-0|2008-01"):
-        adapting.advantage_by_date(issuers, swap, CONFIG)
+        adapting.advantage_by_date(issuers, swap, _own(), CONFIG)
+
+
+def test_C91_the_new_fits_are_those_of_the_winners_on_half_a() -> None:
+    _, issuers, _ = _tables()
+    months = ["2007-01", "2007-07", "2008-01"]
+    assert adapting.own_fits(issuers, CONFIG) == {
+        f"swap/{universe}/{month}/own-{trial:03d}": (universe, date, trial)
+        for universe in UNIVERSES
+        for month, date, trial in zip(months, DATES, BEST, strict=True)
+    }
+
+
+def test_C91_a_missing_new_fit_is_an_error_not_a_fall_back_to_the_saved_trial() -> None:
+    _, issuers, swap = _tables()
+    winner = (pl.col("date") == DATES[1]) & (pl.col("trial") == BEST[1])
+    with pytest.raises(ValueError, match="2007-07, new fits"):
+        adapting.advantage_by_date(issuers, swap, _own().filter(~winner), CONFIG)
+
+
+# --- C100: lucky draws -------------------------------------------------------------
+
+
+def _drawn(
+    rng: np.random.Generator, column: str, fits: list[tuple[str, int, int | None]]
+) -> pl.DataFrame:
+    """One fit per entry, all equally good but for the draw each one has.
+
+    An issuer's loss is one plus the draw of the fit, which both halves of the
+    issuers share, plus noise of its own.
+    """
+    issuers = 20
+    loss = 1.0 + 0.1 * rng.standard_normal((len(fits), 1))
+    loss = loss + 0.05 * rng.standard_normal((len(fits), issuers))
+    universe, date, label = zip(*fits, strict=True)
+    each = np.repeat(np.arange(len(fits)), issuers)
+    rows = np.tile(np.arange(1, issuers + 1), len(fits))
+    return pl.DataFrame(
+        {
+            "universe": pl.Series(universe).gather(each),
+            "date": pl.Series(date).gather(each),
+            column: pl.Series(label, dtype=pl.Int64).gather(each),
+            "issuer_group": np.tile([f"g{i:02d}" for i in range(issuers)], len(fits)),
+            "loss_sum": loss.ravel() * rows,
+            "rows": rows,
+        }
+    )
+
+
+def test_C100_lucky_draws_do_not_count() -> None:
+    dates = [DATES[0] + 6 * d for d in range(24)]
+    trials = [(u, d, t) for u in UNIVERSES for d in dates for t in range(100)]
+    sources = [
+        (u, d, source)
+        for u in UNIVERSES
+        for d in dates
+        for source in [*(other for other in dates if other != d), None]
+    ]
+    refitted, saved = [], []
+    # Each universe of a call is a repeat of its own: 200 in all.
+    for repeat in range(100):
+        rng = np.random.default_rng(repeat)
+        issuers = _drawn(rng, "trial", trials)
+        swap = _drawn(rng, "source", sources)
+        own = _drawn(rng, "trial", trials)
+        # The saved trials in the place of the new fits are the score before T18e.
+        for found, fits in ((refitted, own), (saved, issuers)):
+            by_date = adapting.advantage_by_date(issuers, swap, fits, CONFIG)
+            found += [by_date.filter(universe=u)["advantage"].to_numpy().mean() for u in UNIVERSES]
+    assert len(refitted) == len(saved) == 200
+
+    def standard_error(values: list[float]) -> float:
+        return float(np.std(values, ddof=1) / np.sqrt(len(values)))
+
+    assert abs(np.mean(refitted)) < 3 * standard_error(refitted)
+    assert np.mean(saved) > 10 * standard_error(saved)
 
 
 @pytest.mark.parametrize(("shift", "allowed"), [(1.0, 1.0), (0.0, 0.0), (-1.0, 0.0)])

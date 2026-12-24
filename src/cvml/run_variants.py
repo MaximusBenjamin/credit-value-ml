@@ -27,7 +27,9 @@ Arm              Differs from M1 (M2) in
 Beside the arms, the *swap* scores the settings chosen at each retuning date, and
 the fixed ones, at every other date: unit ``swap/<universe>/<date>/<source>``,
 with ``source`` a month or ``fixed``, and the table ``issuer_loss`` of a tuning
-trial.
+trial. It also fits a date's own settings again, with new random draws: source
+``own-<trial>``, for every trial that wins on half of the issuers in the own-date
+advantage (:func:`cvml.evaluate.adapting.own_fits`).
 
 The stages on the CPU run in turn beside those on the GPU, and each process of a
 pool maps one copy of the inputs, as in the development run. At the end the run
@@ -347,8 +349,16 @@ def run(
 
     def swapping() -> list[_Call]:
         units = swap_units(period, config, months) if "m1-fixed" in names else []
-        spec = {"stage": _SWAP, "fixed": stored(_FIXED_STAGE)} if units else {}
-        return [call(_SWAP, units, spec)] if units else []
+        if not units:
+            return []
+        # Imported here: the workers need neither it nor what it imports.
+        from cvml.evaluate import adapting
+
+        # Which of a date's own trials are fitted again depends on their losses.
+        dates = _dates(period, config, months)
+        _, issuers = adapting.study_tables(_stored(sources["m1"]), "m1", dates, 0, config)
+        units += adapting.own_fits(issuers, config)
+        return [call(_SWAP, units, {"stage": _SWAP, "fixed": stored(_FIXED_STAGE)})]
 
     # The fixed study comes first on the CPU: the swap and M1-fixed's signals read it.
     fixed = tuning(_FIXED_STAGE) if period == _DEVELOPMENT else []
@@ -707,7 +717,12 @@ def _swap_worker(spec: dict[str, Any], task: Task) -> None:
         for unit in task.units:
             _, universe, text, source = unit.name.split("/")
             study = tune.Study("m1", "m1", universe, month_index(text), device="cpu")
-            chosen = settings(universe, source)
+            if source.startswith("own-"):
+                root, key = _stored(spec["m1"])
+                trial = study.unit_name(int(source.removeprefix("own-")))
+                chosen = tune.chosen(load_unit(root / trial, key)["trial"], "m1")[0]
+            else:
+                chosen = settings(universe, source)
             jobs.append(_Swap(study, source, unit, chosen, shared, task.out, config))
         _side_by_side(_swap, jobs)
 

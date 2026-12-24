@@ -1,7 +1,7 @@
 """Does retuning, or a longer training window, help? ::
 
     fit_rows = fit_gap(fit, "m1-fixed", config.periods.development, config)
-    by_date = advantage_by_date(issuers, swap, config)
+    by_date = advantage_by_date(issuers, swap, own, config)
     advantage = advantage_summary(by_date, config)
 
 Functions take tables and give tables. A retuning ``date``, and the ``month`` of a
@@ -22,6 +22,10 @@ The tables of the tuning:
     group: ``universe``, ``date``, ``source``, ``issuer_group``, ``loss_sum``,
     ``rows``. A missing ``source`` marks the settings of M1-fixed, which are
     scored at every date.
+``own``
+    The new fits of a date's own settings, with new random draws, by issuer
+    group: ``universe``, ``date``, ``trial``, ``issuer_group``, ``loss_sum``,
+    ``rows``. It holds the trials that :func:`own_fits` names.
 
 Every summary has the columns :data:`COLUMNS`, so that they stack into one file.
 
@@ -101,6 +105,7 @@ class _Date:
     """The losses at one retuning date, all over the same issuer groups."""
 
     date: int
+    groups: pl.Series
     rows: Floats
     trials: NDArray[np.int64]
     # Sums of losses: (trials, issuers), then one vector per source date.
@@ -221,26 +226,70 @@ def issuer_halves(issuers: int, splits: int, seed_text: str) -> NDArray[np.bool_
     return halves
 
 
-def advantage_by_date(issuers: pl.DataFrame, swap: pl.DataFrame, config: Config) -> pl.DataFrame:
+def half_a_winners(
+    issuers: pl.DataFrame, universe: str, date: int, config: Config
+) -> tuple[NDArray[np.bool_], NDArray[np.int64]]:
+    """The halvings of one date and the trial that wins each of them.
+
+    Gives :func:`issuer_halves` over the sorted issuer groups of the date, and for
+    each halving the number of the trial with the lowest loss on half A; of equal
+    losses, the lowest number.
+    """
+    here = issuers.filter(universe=universe, date=date)
+    _, trials, rows, losses = _trial_losses(here, f"{universe} {_month_name(date)}")
+    halves = issuer_halves(len(rows), SPLITS, f"swap|{universe}|{date}|{config.base_seed}")
+    first = halves.astype(np.float64).T
+    return halves, trials[np.argmin((losses @ first) / (rows @ first), axis=0)]
+
+
+def own_fits(issuers: pl.DataFrame, config: Config) -> dict[str, tuple[str, int, int]]:
+    """The new fits that the own-date advantage needs: unit name to (universe, date, trial).
+
+    Every trial that wins on half A in at least one halving of its date is fitted
+    again, as ``swap/<universe>/<date>/own-<trial>``.
+    """
+    found = {}
+    for universe in UNIVERSES:
+        for date in sorted(issuers.filter(universe=universe)["date"].unique().to_list()):
+            winners = half_a_winners(issuers, universe, date, config)[1]
+            for trial in np.unique(winners).tolist():
+                name = f"swap/{universe}/{month_text(date)}/own-{trial:03d}"
+                found[name] = (universe, date, trial)
+    return found
+
+
+def advantage_by_date(
+    issuers: pl.DataFrame, swap: pl.DataFrame, own: pl.DataFrame, config: Config
+) -> pl.DataFrame:
     """The own-date advantage of every universe and date.
 
     On each of :data:`SPLITS` halvings of the issuers, the date's own settings are
-    those of its trial that is best on half A. ``advantage`` is the mean loss on
-    half B of the settings chosen at every other date, minus that of the own
-    settings, averaged over the halvings.
+    those of its trial that is best on half A, and their loss on half B is that of
+    their new fit in ``own``. The saved trial is never scored: its random draws
+    helped it win on half A and would help it on half B too. ``advantage`` is the
+    mean loss on half B of the settings chosen at every other date, minus that of
+    the own settings, averaged over the halvings.
+
+    Raises if a winner has no new fit.
     """
     out = []
     for universe in UNIVERSES:
         for at in _losses(issuers, swap, universe):
-            seed_text = f"swap|{universe}|{at.date}|{config.base_seed}"
-            first = issuer_halves(len(at.rows), SPLITS, seed_text).astype(np.float64)
-            second = 1.0 - first
-            # argmin takes the first of equal losses, so the lowest trial number.
-            best = np.argmin((at.own @ first.T) / (at.rows @ first.T), axis=0)
-            rows_b = at.rows @ second.T
-            own = (at.own @ second.T)[best, np.arange(SPLITS)] / rows_b
-            others = (np.stack(list(at.others.values())) @ second.T).mean(axis=0) / rows_b
-            out.append((universe, at.date, float((others - own).mean())))
+            halves, winners = half_a_winners(issuers, universe, at.date, config)
+            second = (~halves).astype(np.float64).T
+            rows_b = at.rows @ second
+            fitted = np.unique(winners)
+            new = own.filter(
+                (pl.col("universe") == universe)
+                & (pl.col("date") == at.date)
+                & pl.col("trial").is_in(fitted.tolist())
+            ).sort("trial", "issuer_group")
+            label = f"{universe} {_month_name(at.date)}, new fits"
+            _complete(new, fitted.tolist(), "trial", at.groups, at.rows, label)
+            sums = new["loss_sum"].to_numpy().reshape(len(fitted), len(at.groups))
+            mine = (sums @ second)[np.searchsorted(fitted, winners), np.arange(SPLITS)] / rows_b
+            others = (np.stack(list(at.others.values())) @ second).mean(axis=0) / rows_b
+            out.append((universe, at.date, float((others - mine).mean())))
     return pl.DataFrame(out, schema=["universe", "date", "advantage"], orient="row")
 
 
@@ -409,12 +458,8 @@ def _losses(issuers: pl.DataFrame, swap: pl.DataFrame, universe: str) -> list[_D
         raise ValueError(f"{universe}: the swap table and the trials have other dates")
     out = []
     for date in dates:
-        here = own.filter(date=date).sort("trial", "issuer_group")
-        groups = here["issuer_group"].unique().sort()
-        trials = here["trial"].unique().sort()
         label = f"{universe} {_month_name(date)}"
-        rows = _complete(here, trials.to_list(), "trial", groups, None, label)
-        matrix = here["loss_sum"].to_numpy().reshape(len(trials), len(groups))
+        groups, trials, rows, matrix = _trial_losses(own.filter(date=date), label)
 
         swapped = other.filter(date=date).sort("source", "issuer_group", nulls_last=True)
         elsewhere = [source for source in dates if source != date]
@@ -424,14 +469,31 @@ def _losses(issuers: pl.DataFrame, swap: pl.DataFrame, universe: str) -> list[_D
         out.append(
             _Date(
                 date=date,
+                groups=groups,
                 rows=rows,
-                trials=trials.to_numpy(),
+                trials=trials,
                 own=matrix,
                 others={source: sums[i] for i, source in enumerate(elsewhere)},
                 fixed=sums[-1],
             )
         )
     return out
+
+
+def _trial_losses(
+    here: pl.DataFrame, label: str
+) -> tuple[pl.Series, NDArray[np.int64], Floats, Floats]:
+    """The trials of one date, from their rows in ``issuers``.
+
+    Gives the sorted issuer groups, the sorted trial numbers, the rows of each
+    group, and the loss sums shaped (trials, groups).
+    """
+    here = here.sort("trial", "issuer_group")
+    groups = here["issuer_group"].unique().sort()
+    trials = here["trial"].unique().sort()
+    rows = _complete(here, trials.to_list(), "trial", groups, None, label)
+    matrix = here["loss_sum"].to_numpy().reshape(len(trials), len(groups))
+    return groups, trials.to_numpy(), rows, matrix
 
 
 def _complete(
@@ -534,14 +596,14 @@ def main(
         for arm, name in stages.items()
     }
 
-    trials, issuers = _study_tables(where["m1"], "m1", dates, 0, config)
-    fixed, _ = _study_tables(where["m1-fixed"], "m1-fixed", [_FIXED_DATE], 0, config)
+    trials, issuers = study_tables(where["m1"], "m1", dates, 0, config)
+    fixed, _ = study_tables(where["m1-fixed"], "m1-fixed", [_FIXED_DATE], 0, config)
     repeated = period == "development"  # repeats and swaps are not run in the holdout
     if repeated:
         for run in range(1, RUNS):
             arm = f"m1-repeat-{run}"
             at = [month.index for month in config.models.repeat_dates]
-            trials = pl.concat([trials, _study_tables(where[arm], arm, at, run, config)[0]])
+            trials = pl.concat([trials, study_tables(where[arm], arm, at, run, config)[0]])
 
     fit = pl.concat(
         pl.read_csv(
@@ -566,8 +628,9 @@ def main(
     ]
     if repeated:
         swap = _swap_table(where["swap"], dates)
+        own = _own_table(where["swap"], issuers, config)
         summaries += [
-            advantage_summary(advantage_by_date(issuers, swap, config), config),
+            advantage_summary(advantage_by_date(issuers, swap, own, config), config),
             mean_losses(trials, issuers, swap, SPACE),
             noise_shares(choices, SPACE),
         ]
@@ -588,10 +651,10 @@ def main(
     return 0
 
 
-def _study_tables(
+def study_tables(
     where: tuple[Path, Key], arm: str, dates: Iterable[int], run: int, config: Config
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """``trials`` and ``issuers`` of the studies of ``arm``, both universes."""
+    """``trials`` and ``issuers`` of the studies of the XGBoost arm ``arm``, both universes."""
     root, key = where
     trials, issuers = [], []
     for universe in UNIVERSES:
@@ -637,6 +700,22 @@ def _swap_table(where: tuple[Path, Key], dates: Sequence[int]) -> pl.DataFrame:
                     )
                 )
     return pl.concat(tables)
+
+
+def _own_table(where: tuple[Path, Key], issuers: pl.DataFrame, config: Config) -> pl.DataFrame:
+    """``own``: the new fits of every date's winners on half A."""
+    root, key = where
+    return pl.concat(
+        load_unit(root / name, key)["issuer_loss"].select(
+            universe=pl.lit(universe),
+            date=pl.lit(date, pl.Int64),
+            trial=pl.lit(trial, pl.Int64),
+            issuer_group="issuer_group",
+            loss_sum="loss_sum",
+            rows="rows",
+        )
+        for name, (universe, date, trial) in own_fits(issuers, config).items()
+    )
 
 
 if __name__ == "__main__":

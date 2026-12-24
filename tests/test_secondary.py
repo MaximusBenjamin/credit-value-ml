@@ -255,13 +255,15 @@ def _study_units(arm: str, dates: list[int]) -> dict[str, dict[str, pl.DataFrame
 
 
 def _swap_units(dates: list[int]) -> dict[str, dict[str, pl.DataFrame]]:
+    """Every date's settings at the others, and a new fit of every trial of its own."""
     found = {}
     rng = np.random.default_rng(7)
     rows = np.arange(1, len(ISSUERS) + 1)
     for universe in sorts.UNIVERSES:
         for date in dates:
-            for source in [*(other for other in dates if other != date), None]:
-                of = "fixed" if source is None else run_signals.month_text(source)
+            others = [run_signals.month_text(other) for other in dates if other != date]
+            own = [f"own-{trial:03d}" for trial in range(FEW.models.tuning_trials)]
+            for of in [*others, "fixed", *own]:
                 found[f"swap/{universe}/{run_signals.month_text(date)}/{of}"] = {
                     "issuer_loss": pl.DataFrame(
                         {

@@ -445,11 +445,23 @@ def test_every_swap_unit_scores_the_source_settings_at_the_date(dev: Done, compl
     months = keys["month"].to_numpy()
     units = run_variants.swap_units("development", SHORT, MONTHS)
     assert len(units) == 2 * 2 * 2  # universes, dates, the other date and fixed
+    _, issuers = _study_tables(_dev_stage(dev, "tune-m1"), "m1", 0)
+    own = list(adapting.own_fits(issuers, SHORT))
+    assert len(own) >= 2 * 2  # at least one winner a universe and date
+    units += own
+    assert {
+        mark.parent.relative_to(root).as_posix() for mark in root.rglob(checkpoint.MARK)
+    } == set(units)
     for name in units:
         _, universe, text, source = name.split("/")
         date = run_signals.month_index(text)
         if source == "fixed":
             chosen = _settings(dev, complete, "m1-fixed", universe, date)
+        elif source.startswith("own-"):
+            study = tune.Study("m1", "m1", universe, date)
+            trials = _trials(_dev_stage(dev, "tune-m1"), study)
+            trial = trials.row(int(source.removeprefix("own-")), named=True)
+            chosen = {setting: trial[setting] for setting in xgb.SPACE}
         else:
             assert run_signals.month_index(source) != date
             study = tune.Study("m1", "m1", universe, run_signals.month_index(source))
@@ -541,9 +553,20 @@ def test_the_swap_and_repeat_units_are_what_adapting_reads(dev: Done, complete: 
             )
         )
     swap = pl.concat(swapped)
+    own = pl.concat(
+        checkpoint.load_unit(root / name, key)["issuer_loss"].select(
+            universe=pl.lit(universe),
+            date=pl.lit(date, pl.Int64),
+            trial=pl.lit(trial, pl.Int64),
+            issuer_group="issuer_group",
+            loss_sum="loss_sum",
+            rows="rows",
+        )
+        for name, (universe, date, trial) in adapting.own_fits(issuers, SHORT).items()
+    )
 
     # adapting refuses tables whose settings were not all scored on the same rows.
-    by_date = adapting.advantage_by_date(issuers, swap, SHORT)
+    by_date = adapting.advantage_by_date(issuers, swap, own, SHORT)
     assert by_date.height == len(UNIVERSES) * len(DATES)
     assert by_date["advantage"].is_finite().all()
     losses = adapting.mean_losses(trials, issuers, swap, SMALL_TREES)
@@ -960,7 +983,7 @@ def few(dev: Done) -> Done:
 @given(
     mode=st.sampled_from(["kill", "half", "fail"]),
     stage=st.sampled_from(["tune-m1-fixed", "tune-variants", "swap", "signals-variants"]),
-    after=st.integers(0, 5),  # the fixed stage has 6 units, the swap 8
+    after=st.integers(0, 5),  # the fixed stage has 6 units, the swap 8 or more
 )
 def test_C49_wherever_a_worker_stops_the_result_is_the_same(
     dev: Done, few: Done, mode: str, stage: str, after: int
