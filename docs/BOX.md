@@ -44,7 +44,13 @@ there: the environment is shared by every job with the same `uv.lock`.
 | `CVML_OUT` | folder for this commit's logs, checkpoints and large outputs |
 | `CVML_COMMIT` | full id of the commit being run |
 | `CVML_THREADS` | 14, or 4 if another job was running at the start. Code must apply it |
+| `OPENBLAS_NUM_THREADS` | 1 |
+| `OMP_NUM_THREADS` | 1 |
+| `POLARS_MAX_THREADS` | the same as `CVML_THREADS` |
 | `CVML_GPU_FRACTION` | 0.8, only with `--gpu`. GPU code must apply it |
+
+A value set with `env` in the command wins, and a worker that starts a process pool sets
+`POLARS_MAX_THREADS` to 1 first, as `tune.py` does.
 
 Without `--gpu` the GPU is hidden from the job (`CUDA_VISIBLE_DEVICES` is empty).
 
