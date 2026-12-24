@@ -1,9 +1,10 @@
 """Tuning at one retuning date on the real panel, under the supervisor.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
-skipped. The net needs a job started with ``--gpu``. Only spreads and inputs of
-months before 2008 are used and no return is printed. Run as a script, this file
-is the tuning worker.
+skipped. M1 and M2 are tuned in full only when ``CVML_REAL_TUNING`` is set. The
+net needs a job started with ``--gpu``. Only spreads and inputs of months before
+2008 are used and no return is printed. Run as a script, this file is the tuning
+worker.
 """
 
 import json
@@ -32,6 +33,9 @@ CONFIG = load_config()
 DATE = CONFIG.periods.development.first.index
 UNIVERSES = ("ig", "hy")
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
+full_tuning = pytest.mark.skipif(
+    "CVML_REAL_TUNING" not in os.environ, reason="set CVML_REAL_TUNING: tunes in full"
+)
 
 
 @cache
@@ -155,11 +159,13 @@ def test_real_tuning_of_l1(work: Any) -> None:
     _supervised("l1", work, int(os.environ.get("CVML_THREADS", "1")))
 
 
+@full_tuning
 def test_real_tuning_of_m1(work: Any) -> None:
     _supervised("m1", work, int(os.environ.get("CVML_THREADS", "1")))
 
 
 @pytest.mark.skipif(not os.environ.get("CVML_GPU_FRACTION"), reason="no GPU in this job")
+@full_tuning
 def test_real_tuning_of_m2(work: Any) -> None:
     root, key = work
     l1 = {u: tune.huber_threshold(u, DATE, key, root / "out", CONFIG) for u in UNIVERSES}
