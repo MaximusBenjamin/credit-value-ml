@@ -1,4 +1,4 @@
-"""Trading costs, and the credit spread at both ends of each return.
+"""Trading costs, the credit spread at both ends of each return, and later prices.
 
 ``python -m cvml.data.daily`` writes ``results/cost_summary.csv``.
 
@@ -20,10 +20,10 @@ within 5%. The exceptions are mostly small notes from financial companies whose
 published duration exceeds their maturity, which the estimate, built on a plain
 bond, cannot match. They hold 0.18% of the sample's market value.
 
-**Holdout lock.** No function here returns a price, yield or credit spread (nor
-a duration or convexity, which follow from them) of a bond for a day after the
-development period until the holdout is open. Counts and yearly medians over all
-bonds cover every year.
+**Holdout lock.** No function here returns a price, price return, yield or
+credit spread (nor a duration or convexity, which follow from them) of a bond for
+a day after the development period until the holdout is open. Counts and yearly
+medians over all bonds cover every year.
 """
 
 import hashlib
@@ -52,6 +52,7 @@ __all__ = [
     "estimate_convexity",
     "half_spreads",
     "main",
+    "next_prices",
     "period_spreads",
     "raw_daily_path",
     "spread_coverage",
@@ -191,6 +192,94 @@ def spread_coverage(panel: pl.DataFrame, path: Path | None = None) -> pl.DataFra
         )
         .sort("year")
     )
+
+
+def next_prices(
+    rows: pl.DataFrame, months: int, path: Path | None = None, config: Config | None = None
+) -> pl.DataFrame:
+    """Each bond's first price after ``dt_e``, and the price return up to it.
+
+    ``rows`` has ``cusip``, ``month`` and ``dt_e``. One row out per row in, in
+    their order: ``cusip``, ``month``, ``outcome``, ``price_day`` and ``ret``.
+
+    ``outcome`` is ``found`` (the first later price is at most ``months`` calendar
+    months after ``month``), ``late`` (it comes after that), ``never`` (those
+    months are over and there is no later price) or ``open_end`` (they are not
+    over and there is no price yet). ``ret`` is given for ``found`` only: the
+    change of ``pr + accall``, so with coupons, over ``prfull`` on ``dt_e``. It is
+    null when the daily panel has no price on ``dt_e``.
+
+    While the holdout is closed no day after the development period is read, so
+    "over" and "no later price" are as of the last day read.
+    """
+    config = config or load_config()
+    keys = rows.select(pl.col("cusip").cast(pl.String), "month", pl.col("dt_e").cast(pl.Date))
+    if keys.select(pl.any_horizontal(pl.all().is_null()).any()).item():
+        raise ValueError("cusip, month or dt_e is missing in some rows")
+    open_days = (
+        pl.scan_parquet(_daily_file(path))
+        .select(
+            "pr",
+            "prfull",
+            "accall",
+            cusip=pl.col("cusip_id"),
+            day=pl.col("trd_exctn_dt").cast(pl.Date),
+        )
+        .filter(~returns_locked(month_index("day"), config))
+    )
+    last_month = open_days.select(month_index("day").max()).collect(engine="streaming").item()
+    days = (
+        open_days.join(keys.select("cusip").unique().lazy(), on="cusip", how="semi")
+        .collect(engine="streaming")
+        .with_columns(pl.col("pr", "prfull", "accall").cast(pl.Float64).fill_nan(None))
+        .with_columns(value=pl.col("pr") + pl.col("accall"))
+    )
+    prices = days.select("cusip", price_day="day", end="value").drop_nulls().sort("price_day")
+    joined = (
+        keys.with_row_index("row")
+        .join(
+            days.select("cusip", dt_e="day", start="value", full="prfull"),
+            on=["cusip", "dt_e"],
+            how="left",
+            validate="m:1",
+        )
+        .with_columns(after=pl.col("dt_e").dt.offset_by("1d"))
+        .sort("after")
+        # Both sides are sorted by the day; polars cannot check it within a bond.
+        .join_asof(
+            prices,
+            left_on="after",
+            right_on="price_day",
+            by="cusip",
+            strategy="forward",
+            check_sortedness=False,
+        )
+        .sort("row")
+    )
+    account("next prices", rows.height, joined.height)
+    outcome = (
+        pl.when(pl.col("price_day").is_null())
+        .then(
+            pl.when(pl.col("month") + months <= last_month)
+            .then(pl.lit("never"))
+            .otherwise(pl.lit("open_end"))
+        )
+        .when(month_index("price_day") - pl.col("month") <= months)
+        .then(pl.lit("found"))
+        .otherwise(pl.lit("late"))
+    )
+    result = joined.with_columns(outcome=outcome).select(
+        "cusip",
+        "month",
+        "outcome",
+        "price_day",
+        ret=pl.when((pl.col("outcome") == "found") & (pl.col("full") > 0)).then(
+            (pl.col("end") - pl.col("start")) / pl.col("full")
+        ),
+    )
+    counts = dict(result.group_by("outcome").len().sort("outcome").iter_rows())
+    _log.info("next prices: %s", counts)
+    return result
 
 
 def dealer_spread_by_year(path: Path | None = None) -> pl.DataFrame:

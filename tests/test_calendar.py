@@ -771,6 +771,7 @@ def test_C20_every_public_function_is_accounted_for() -> None:
     locked = {
         "calendar.forward_returns",
         "daily.convexity_check",
+        "daily.next_prices",
         "daily.period_spreads",
         "panel.build_panel",
         "panel.load_panel",

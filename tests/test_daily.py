@@ -232,9 +232,148 @@ def test_C20_settings_cannot_unlock_the_daily_values(files, name: str) -> None:
         getattr(daily, name)(table, path, config=moved)
 
 
+def _days(*rows: tuple[str, date, float, float, float]) -> pl.DataFrame:
+    """Daily panel rows from (cusip, day, pr, prfull, accall)."""
+    return pl.DataFrame(
+        rows,
+        schema={
+            "cusip_id": pl.String,
+            "trd_exctn_dt": pl.Date,
+            "pr": pl.Float32,
+            "prfull": pl.Float32,
+            "accall": pl.Float32,
+        },
+        orient="row",
+    )
+
+
+def _asked(*rows: tuple[str, int, int, date]) -> pl.DataFrame:
+    """(cusip, year, month, dt_e) as the rows next_prices takes."""
+    return pl.DataFrame(
+        [(cusip, year * 12 + month, day) for cusip, year, month, day in rows],
+        schema={"cusip": pl.String, "month": pl.Int64, "dt_e": pl.Date},
+        orient="row",
+    )
+
+
+def test_C57_the_next_price_and_its_return(tmp_path: Path) -> None:
+    end = date(2018, 1, 30)
+    days = _days(
+        # Back after three months: the clean price fell and a coupon of 3 was paid.
+        ("coupon", end, 100.0, 101.0, 1.0),
+        ("coupon", date(2018, 4, 2), 90.0, 90.5, 3.5),
+        ("coupon", date(2018, 5, 2), 50.0, 50.0, 3.5),  # only the first later price counts
+        ("sixth", end, 100.0, 100.0, 0.0),
+        ("sixth", date(2018, 7, 31), 80.0, 80.0, 0.0),
+        ("late", end, 100.0, 100.0, 0.0),
+        ("late", date(2018, 9, 3), 100.0, 100.0, 0.0),  # the eighth month
+        ("never", end, 100.0, 100.0, 0.0),
+        ("never", date(2018, 1, 29), 70.0, 70.0, 0.0),  # before dt_e
+        ("no_start", date(2018, 2, 15), 100.0, 100.0, 0.0),
+        ("end", date(2018, 12, 31), 100.0, 100.0, 0.0),  # the daily panel reaches December 2018
+        # Six months after July 2018 are not over at the end of 2018 ...
+        ("open", date(2018, 7, 30), 100.0, 100.0, 0.0),
+        ("open", date(2019, 1, 2), 60.0, 60.0, 0.0),  # ... and this price is locked
+        ("over", date(2018, 6, 29), 100.0, 100.0, 0.0),  # after June they are
+        ("over", date(2019, 1, 2), 60.0, 60.0, 0.0),
+    )
+    days.write_parquet(tmp_path / "days.parquet")
+    rows = _asked(
+        *((name, 2018, 1, end) for name in ("coupon", "sixth", "late", "never", "no_start")),
+        ("open", 2018, 7, date(2018, 7, 30)),
+        ("over", 2018, 6, date(2018, 6, 29)),
+    )
+    result = daily.next_prices(rows, 6, tmp_path / "days.parquet")
+    assert_frame_equal(result.select("cusip", "month"), rows.select("cusip", "month"))
+    outcome = dict(zip(result["cusip"], result["outcome"], strict=True))
+    assert outcome == {
+        "coupon": "found",
+        "sixth": "found",
+        "late": "late",
+        "never": "never",
+        "no_start": "found",
+        "open": "open_end",
+        "over": "never",
+    }
+    ret = dict(zip(result["cusip"], result["ret"], strict=True))
+    assert ret["coupon"] == pytest.approx((93.5 - 101.0) / 101.0)  # without it: -10.5 / 101
+    assert ret["sixth"] == pytest.approx(-0.2)
+    assert [name for name, value in ret.items() if value is not None] == ["coupon", "sixth"]
+    assert result.filter(cusip="open")["price_day"].item() is None
+
+
+_LAST_DAY = date(2019, 12, 31)
+_day = st.dates(date(2018, 1, 1), _LAST_DAY)
+
+
+@settings(deadline=None, max_examples=100)
+@given(
+    days=st.sets(st.tuples(st.sampled_from("abc"), _day), max_size=25),
+    rows=st.lists(
+        st.tuples(st.sampled_from("abcd"), _day),
+        min_size=1,
+        max_size=10,
+        unique_by=lambda row: (row[0], row[1].year, row[1].month),
+    ),
+    months=st.integers(1, 8),
+    opened=st.booleans(),
+)
+def test_C57_next_price_against_a_plain_search(
+    tmp_path_factory, days, rows, months: int, opened: bool
+) -> None:
+    folder = tmp_path_factory.mktemp("search")
+    record = folder / "record.json"
+    if opened:
+        record.write_text(_complete_record())
+    # Some row of the daily panel fixes how far it reaches.
+    days = sorted(days | {("z", date(2018, 1, 1)), ("z", _LAST_DAY)})
+    _days(*((cusip, day, 100.0, 100.0, float(day.month)) for cusip, day in days)).write_parquet(
+        folder / "days.parquet"
+    )
+    readable = [(cusip, day) for cusip, day in days if opened or day <= LAST_OPEN_DAY]
+    last = max(day.year * 12 + day.month for _, day in readable)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "HOLDOUT_RECORD", record)
+        asked = _asked(*((cusip, day.year, day.month, day) for cusip, day in rows))
+        result = daily.next_prices(asked, months, folder / "days.parquet")
+    for (cusip, start), got in zip(rows, result.to_dicts(), strict=True):
+        month = start.year * 12 + start.month
+        later = [day for other, day in readable if other == cusip and day > start]
+        if later:
+            first = min(later)
+            expected = "found" if first.year * 12 + first.month - month <= months else "late"
+        else:
+            first = None
+            expected = "never" if month + months <= last else "open_end"
+        assert (got["outcome"], got["price_day"]) == (expected, first)
+        if expected == "found" and (cusip, start) in readable:
+            assert got["ret"] == pytest.approx((first.month - start.month) / 100.0)
+        else:
+            assert got["ret"] is None
+
+
+def test_C20_no_price_of_a_locked_day_leaves(files, tmp_path: Path) -> None:
+    table, path = files
+    # The artificial daily panel has no coupon column; its bonds pay none.
+    pl.read_parquet(path).with_columns(accall=pl.lit(0.0)).write_parquet(
+        tmp_path / "coupon.parquet"
+    )
+    path = tmp_path / "coupon.parquet"
+    days = table.select("cusip", "month", "dt_e").with_columns(pl.col("cusip").cast(pl.String))
+    result = daily.next_prices(days, 6, path)
+    assert result["price_day"].max() <= LAST_OPEN_DAY
+    after = result.filter(days["dt_e"].cast(pl.Date) >= LAST_OPEN_DAY)
+    assert after.height > 100
+    assert after["price_day"].null_count() == after["ret"].null_count() == after.height
+    later = replace(CONFIG.periods.development, last=Month(2019, 12))
+    moved = replace(CONFIG, periods=replace(CONFIG.periods, development=later))
+    with pytest.raises(calendar.HoldoutRecordError, match="cannot end in"):
+        daily.next_prices(days, 6, path, moved)
+
+
 def test_C20_every_public_function_is_covered() -> None:
     """A new public function must be looked at here before it can pass."""
-    by_bond = {"period_spreads", "convexity_check"}  # tested above
+    by_bond = {"period_spreads", "convexity_check", "next_prices"}  # tested above
     no_daily_value = {"half_spreads", "estimate_convexity", "raw_daily_path"}
     aggregates = {"spread_coverage", "dealer_spread_by_year", "cost_summary", "main"}
     constants = {"COST_RULES", "MATURITY_EDGES_YEARS", "SIZE_GROUPS"}
