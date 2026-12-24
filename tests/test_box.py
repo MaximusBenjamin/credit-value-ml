@@ -366,11 +366,39 @@ def test_arguments_reach_the_command_unchanged(fake: FakeBox) -> None:
     assert f"command {shlex.join(['python', '-c', code, *words])}" in log
 
 
+THREADS = """
+import json, os
+names = ["CVML_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "POLARS_MAX_THREADS"]
+print("probe", json.dumps({n: os.environ.get(n) for n in names}))
+"""
+
+
+def limits(threads: str, **changed: str) -> dict[str, str]:
+    one = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+    return {"CVML_THREADS": threads, **one, "POLARS_MAX_THREADS": threads, **changed}
+
+
+def test_maths_libraries_get_the_thread_limits(fake: FakeBox) -> None:
+    fake.ready()
+    unit = fake.py("t1", THREADS)
+    assert probe(fake, unit) == limits("14")
+    line = " ".join(f"{name}={value}" for name, value in limits("14").items())
+    assert f"box: {line} (no GPU)\n" in fake.log(unit)
+
+
+def test_a_thread_limit_set_by_the_command_wins(fake: FakeBox) -> None:
+    fake.ready()
+    chosen = ["env", "OPENBLAS_NUM_THREADS=3", "POLARS_MAX_THREADS=2"]
+    output = fake.ok("run", "t1", "--", *chosen, "python", "-c", THREADS)
+    unit = output.split("box: started ")[1].split()[0]
+    assert probe(fake, unit) == limits("14", OPENBLAS_NUM_THREADS="3", POLARS_MAX_THREADS="2")
+
+
 def test_four_threads_when_another_job_runs(fake: FakeBox) -> None:
     fake.ready("t1", "t2")
     first = fake.py("t1", "import time; time.sleep(3)")
-    second = fake.py("t2", PROBE)
-    fake.wait()
+    second = fake.py("t2", THREADS)
+    assert probe(fake, second) == limits("4")
     assert "CVML_THREADS=14" in fake.log(first)
     assert "CVML_THREADS=4 " in fake.log(second)
 

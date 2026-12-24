@@ -280,6 +280,14 @@ def job(spec_path: str) -> None:
     shared = any(name != f"{unit}.service" for name in others)
     threads = THREADS_SHARED if shared else THREADS_ALONE
 
+    # NumPy, SciPy and Polars do not read CVML_THREADS, and by default each process
+    # starts a thread for every core. `env NAME=value` in the job's command still wins.
+    limits = {
+        "CVML_THREADS": str(threads),
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "POLARS_MAX_THREADS": str(threads),
+    }
     env_dir, work, tmp = Path(spec["env"]), Path(spec["work"]), Path(spec["tmp"])
     tmp.mkdir(parents=True, exist_ok=True)
     path = [str(env_dir / "bin"), str(Path.home() / ".local" / "bin"), str(Path(NVIDIA_SMI).parent)]
@@ -296,7 +304,7 @@ def job(spec_path: str) -> None:
         "CVML_ROOT": str(root),
         "CVML_OUT": spec["out"],
         "CVML_COMMIT": spec["commit"],
-        "CVML_THREADS": str(threads),
+        **limits,
     }
     if spec["gpu"]:
         env["CVML_GPU_FRACTION"] = GPU_FRACTION
@@ -305,7 +313,7 @@ def job(spec_path: str) -> None:
         env.pop("CVML_GPU_FRACTION", None)
         env["CUDA_VISIBLE_DEVICES"] = ""
     gpu = f" CVML_GPU_FRACTION={GPU_FRACTION}" if spec["gpu"] else " (no GPU)"
-    say(f"CVML_THREADS={threads}{gpu}")
+    say(" ".join(f"{name}={value}" for name, value in limits.items()) + gpu)
     try:
         os.execvpe(spec["command"][0], spec["command"], env)
     except OSError as error:
