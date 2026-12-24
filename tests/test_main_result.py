@@ -1,9 +1,13 @@
-"""The main result on the artificial panel: every column rebuilt from plain backtests."""
+"""The main result on the artificial panel: every column rebuilt from plain backtests,
+and the run that reads saved signals and writes the tables."""
 
 import hashlib
+import json
+import logging
 import math
+import re
 from collections.abc import Mapping
-from dataclasses import astuple
+from dataclasses import asdict, astuple, replace
 from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,10 +18,12 @@ import pytest
 from polars.testing import assert_frame_equal
 from scipy.stats import t as student_t
 
-from cvml.data import calendar
+from cvml import checkpoint, run_signals
+from cvml.config import Month, load_config
+from cvml.data import calendar, manifest
 from cvml.data.panel import build_panel
 from cvml.evaluate import decompose, main_result
-from cvml.evaluate.compare import PARTS, sharpe_difference
+from cvml.evaluate.compare import PARTS, sharpe_difference, verdict
 from cvml.portfolio import sorts
 from cvml.synthetic import SyntheticSettings, generate
 
@@ -557,3 +563,225 @@ def test_wrong_signals_are_refused(change, message: str) -> None:
 
     with pytest.raises(ValueError, match=message):
         _run(signals)
+
+
+# --- main(): from saved signals to the files ---------------------------------
+
+COMMIT = "c0ffee000000"
+TABLES = ("comparison.csv", "main.csv", "monthly_long_short.csv")
+ARMS = {"l0": "month", "l1": "b", "m1": "b", "m2": "b"}
+# A world that covers both periods, with enough bonds of both kinds in every month.
+LONG = SyntheticSettings(
+    n_issuers=400, n_months=218, first_month=Month(2007, 10), hy_share=0.5, default_rate_hy=0.01
+)
+FOLDERS = {"development": "dev", "holdout": "holdout"}
+# In the holdout the two models of the primary comparison change places.
+NOISE_OF = {"development": NOISE, "holdout": {**NOISE, "m1": NOISE["l1"], "l1": NOISE["m1"]}}
+_RAW = TemporaryDirectory()
+
+
+@cache
+def _raw() -> tuple[Path, Path, pl.DataFrame]:
+    """The long world's panel and daily files, and the planted mispricing of its rows."""
+    data = generate(LONG, seed=2)
+    panel, daily = Path(_RAW.name) / "panel.parquet", Path(_RAW.name) / "daily.parquet"
+    data.panel.write_parquet(panel)
+    data.daily.write_parquet(daily)
+    truth = data.truth.select(pl.col("cusip").cast(pl.String), "date", "mispricing")
+    return panel, daily, truth
+
+
+def _planted(panel: pl.DataFrame, period: str) -> dict[str, pl.DataFrame]:
+    """``cusip``, ``month``, ``hy`` and ``signal`` of each model, on the eligible bonds
+    of the formation months of ``period``."""
+    months = run_signals.formation_months(period)
+    rows = (
+        panel.with_columns(pl.col("cusip").cast(pl.String))
+        .filter("eligible", pl.col("month").is_in(months))
+        .join(_raw()[2], on=["cusip", "date"], validate="1:1", maintain_order="left")
+    )
+    return {
+        name: rows.select(
+            *KEYS,
+            "hy",
+            signal=pl.col("mispricing")
+            + pl.Series(np.random.default_rng(seed).normal(0, NOISE_OF[period][name], rows.height)),
+        )
+        for seed, name in enumerate(MODELS)
+    }
+
+
+def _save(root: Path, period: str, signals: Mapping[str, pl.DataFrame]) -> None:
+    """The signals as the run leaves them: a unit per arm, universe and month, and
+    ``signals.json`` below ``root/results``, which names them."""
+    key = checkpoint.Key(COMMIT, "settings", "input", "folds")
+    stage = f"t18/{COMMIT}/run/signals-{period}"
+    for name, protocol in ARMS.items():
+        for universe, high_yield in UNIVERSES.items():
+            for month in run_signals.formation_months(period):
+                unit = f"{name}/{protocol}/{universe}/{run_signals.month_text(month)}"
+                table = signals[name].filter(hy=high_yield, month=month)
+                checkpoint.write_unit(
+                    root / "out" / stage / unit, key, {"signal": table.drop("hy")}
+                )
+    listing = {
+        "period": period,
+        "stages": {"signals": {"root": stage, "key": asdict(key)}},
+        "signals": {f"{name}/{protocol}": "signals" for name, protocol in ARMS.items()},
+        "trials": {},
+    }
+    folder = root / "results" / FOLDERS[period]
+    folder.mkdir(parents=True)
+    (folder / "signals.json").write_text(json.dumps(listing))
+
+
+def _main(root: Path, period: str, *argv: str) -> int:
+    panel, daily, _ = _raw()
+    return main_result.main(
+        argv,
+        panel_file=panel,
+        derived=root / "derived",
+        daily_path=daily,
+        listing_dir=root / "results" / FOLDERS[period],
+        job_dir=root / "out" / "t19b" / COMMIT,
+    )
+
+
+def _written(root: Path, period: str) -> Path:
+    return root / "out" / "t19b" / COMMIT / "results" / FOLDERS[period]
+
+
+def _direct(panel: pl.DataFrame, signals: Mapping[str, pl.DataFrame]) -> main_result.MainResult:
+    """The same from tables in memory."""
+    parts = decompose.bond_parts(panel, daily_path=_raw()[1])
+    models = {name: table.drop("hy") for name, table in signals.items()}
+    return main_result.main_result(sorts.prepare(panel), panel, models, parts)
+
+
+def _assert_table(path: Path, expected: pl.DataFrame) -> None:
+    """``path`` holds ``expected``, its numbers with 10 decimals."""
+    rounded = path.parent.parent / f"expected-{path.name}"
+    expected.write_csv(rounded, float_precision=10)
+    found, wanted = (pl.read_csv(p, infer_schema_length=None) for p in (path, rounded))
+    # Two runs can differ in the last bit, so a rounding can go either way.
+    assert_frame_equal(found, wanted, rel_tol=0, abs_tol=2e-10)
+    decimals = [
+        len(text.partition(".")[2])
+        for line in path.read_text().splitlines()[1:]
+        for text in line.split(",")
+        if re.fullmatch(r"-?\d+\.\d+", text)
+    ]
+    assert decimals and set(decimals) == {10}
+
+
+def _as_text(monthly: pl.DataFrame) -> pl.DataFrame:
+    return monthly.with_columns(
+        month=pl.Series([run_signals.month_text(m) for m in monthly["month"]])
+    )
+
+
+def test_main_writes_the_three_tables_from_the_saved_signals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("CVML_COMMIT", COMMIT)
+    panel = build_panel(_raw()[0])
+    signals = _planted(panel, "development")
+    _save(tmp_path, "development", signals)
+
+    with caplog.at_level(logging.INFO, logger=main_result.__name__):
+        assert _main(tmp_path, "development") == 0
+
+    folder, expected = _written(tmp_path, "development"), _direct(panel, signals)
+    assert sorted(path.name for path in folder.iterdir()) == list(TABLES)
+    _assert_table(folder / "main.csv", expected.main)
+    _assert_table(folder / "comparison.csv", expected.comparison)
+    _assert_table(folder / "monthly_long_short.csv", _as_text(expected.monthly))
+    months = pl.read_csv(folder / "monthly_long_short.csv")["month"]
+    assert (months.min(), months.max(), months.n_unique()) == ("2008-01", "2018-12", 132)
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("verdict")]
+    assert logged == ["verdict ig: pending holdout", "verdict hy: pending holdout"]
+
+
+def test_main_in_the_holdout_judges_with_both_periods(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fields = {"commit": "c", "opened_at": "now", "approved_by": "test"}
+    record = tmp_path / "record.json"
+    record.write_text(json.dumps({**fields, "settings_hash": calendar.settings_hash()}))
+    monkeypatch.setattr(calendar, "HOLDOUT_RECORD", record)
+    monkeypatch.setenv("CVML_COMMIT", COMMIT)
+    panel = build_panel(_raw()[0])
+    signals = {period: _planted(panel, period) for period in FOLDERS}
+    for period, tables in signals.items():
+        _save(tmp_path, period, tables)
+
+    assert _main(tmp_path, "holdout", "--period", "holdout") == 0
+
+    folder = _written(tmp_path, "holdout")
+    before, after = (_direct(panel, signals[period]) for period in FOLDERS)
+    months = pl.read_csv(folder / "monthly_long_short.csv")["month"]
+    assert (months.min(), months.max(), months.n_unique()) == ("2019-01", "2025-11", 83)
+    _assert_table(folder / "main.csv", after.main)
+    _assert_table(folder / "monthly_long_short.csv", _as_text(after.monthly))
+
+    judged = verdict(
+        {
+            universe: replace(found, holdout=after.evidence[universe].development)
+            for universe, found in before.evidence.items()
+        },
+        load_config(),
+    )
+    found = pl.read_csv(folder / "comparison.csv", infer_schema_length=None)
+    rows = found.filter(pl.col("verdict").is_not_null())
+    assert rows.select("universe", "arm", "against", "setting", "bonds").rows() == [
+        (universe, "m1", "l1", "main", "all") for universe in UNIVERSES
+    ]
+    for row in rows.iter_rows(named=True):
+        universe = row["universe"]
+        holdout_gap = after.evidence[universe].development.difference
+        assert holdout_gap < 0 < before.evidence[universe].development.difference
+        # The row describes the holdout months; the rule also reads the earlier ones.
+        assert row["difference"] == pytest.approx(holdout_gap, abs=1e-9)
+        assert row["n_months"] == 83
+        assert row["verdict"] == str(judged[universe].verdict) != "pending holdout"
+        assert row["p_value_holm"] == pytest.approx(judged[universe].adjusted_p_value, abs=1e-9)
+        for condition, holds in judged[universe].conditions.items():
+            assert row[condition.name.lower()] == holds, condition
+        assert row["positive_in_holdout"] is False
+        assert row["significant_gap"] is True  # of the development period
+    # Everything but the verdict is that of the holdout months.
+    others = ["verdict", "p_value_holm", *(c.name.lower() for c in judged["ig"].conditions)]
+    rounded = tmp_path / "comparison-holdout.csv"
+    after.comparison.write_csv(rounded, float_precision=10)
+    expected = pl.read_csv(rounded, infer_schema_length=None)
+    assert_frame_equal(found.drop(others), expected.drop(others), rel_tol=0, abs_tol=2e-10)
+
+
+def test_main_refuses_the_holdout_while_it_is_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(main_result, "load_panel", lambda *a: pytest.fail("the panel was read"))
+    with pytest.raises(SystemExit) as stopped:
+        _main(tmp_path, "holdout", "--period", "holdout")
+    assert stopped.value.code == 2 and "locked" in capsys.readouterr().err
+    assert not _written(tmp_path, "holdout").exists()
+
+
+def test_main_writes_nothing_when_a_signal_is_not_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CVML_COMMIT", COMMIT)
+    _save(tmp_path, "development", _planted(build_panel(_raw()[0]), "development"))
+    unit = tmp_path / "out" / "t18" / COMMIT / "run" / "signals-development" / "m2/b/hy/2018-11"
+    (unit / checkpoint.MARK).unlink()
+    with pytest.raises(checkpoint.CheckpointError):
+        _main(tmp_path, "development")
+    assert not _written(tmp_path, "development").exists()
+
+
+def test_main_stops_when_the_raw_files_fail_their_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[str]] = []
+    monkeypatch.setattr(manifest, "main", lambda argv: asked.append(argv) or 1)
+    monkeypatch.setattr(main_result, "load_panel", lambda *a: pytest.fail("the panel was read"))
+    assert main_result.main([]) == 1
+    assert asked == [["verify"]]

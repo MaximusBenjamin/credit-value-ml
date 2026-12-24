@@ -2,6 +2,11 @@
 
 ::
 
+    python -m cvml.evaluate.main_result [--period holdout]
+
+writes the tables from the saved signals of the run, in a box job (see
+:func:`main`). The same from tables in memory::
+
     book = sorts.prepare(panel)
     result = main_result(book, panel, signals, decompose.bond_parts(panel))
 
@@ -19,17 +24,24 @@ stated per year, and are net of the measured costs unless the name says
 otherwise. The verdict is that of :func:`cvml.evaluate.compare.verdict`.
 """
 
+import argparse
 import hashlib
+import logging
 import math
+import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import polars as pl
 
+from cvml import run_signals
 from cvml.config import Config
+from cvml.data import manifest
 from cvml.data.calendar import account
+from cvml.data.panel import load_panel
 from cvml.evaluate import compare, decompose, stats
 from cvml.portfolio import sorts
 from cvml.portfolio.costs import break_even_multiplier
@@ -44,6 +56,7 @@ __all__ = [
     "TARGET_VOLATILITY",
     "TRAILING_MONTHS",
     "MainResult",
+    "main",
     "main_result",
 ]
 
@@ -66,6 +79,11 @@ SETTINGS = ("main", "next_month", "equal_weights", "non_callable", "same_rating_
 TARGET_VOLATILITY = 0.05
 # The window of the check that scales each month by the volatility before it.
 TRAILING_MONTHS = 36
+
+# The protocol of the primary comparison: fit on other issuers, the same information.
+_PROTOCOL = "b"
+# Sums over holdings are added in no fixed order: rounded files repeat exactly.
+_DECIMALS = 10
 
 _KEYS = ["cusip", "month"]
 _YEAR = stats.MONTHS_PER_YEAR
@@ -97,6 +115,8 @@ _COMPARISON = {
     "p_value_holm": pl.Float64,
     **dict.fromkeys(_CONDITIONS, pl.Boolean),
 }
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -526,3 +546,101 @@ def _trailing(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> dict[str, obj
             "trailing_ci_high": gap.ci_high,
         }
     return row
+
+
+# --- the tables of a run -----------------------------------------------------
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    panel_file: Path | None = None,
+    derived: Path | None = None,
+    daily_path: Path | None = None,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``main.csv``, ``comparison.csv`` and ``monthly_long_short.csv``.
+
+    The signals are those of protocol B that ``signals.json`` names. The tables
+    go to :func:`cvml.run_signals.results_dir`, and the verdict to the log. With
+    ``--period holdout``, refused while the holdout is locked, the tables describe
+    the holdout months, and the verdict is that of the development period with the
+    holdout's gap added.
+
+    The keyword arguments are for tests. ``panel_file``, ``derived`` and
+    ``daily_path`` name other tables than the raw ones. ``listing_dir`` is the
+    folder with the period's ``signals.json``; the holdout also reads the
+    development one, in ``dev`` beside it. For ``job_dir`` see
+    :func:`cvml.run_signals.stage`.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.main_result")
+    run_signals.add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    if panel_file is None and manifest.main(["verify"]):
+        return 1
+
+    panel = load_panel(panel_file, derived)
+    book = sorts.prepare(panel)
+    parts = decompose.bond_parts(panel, daily_path=daily_path)
+
+    def result_of(months_of: str, listings: Path | None) -> MainResult:
+        signals = {
+            name: run_signals.load_signals(
+                name, _PROTOCOL, months_of, listing_dir=listings, job_dir=job_dir
+            )
+            for name in MODELS
+        }
+        return main_result(book, panel, signals, parts)
+
+    result = result_of(period, listing_dir)
+    comparison = result.comparison
+    if period == "holdout":
+        before = None if listing_dir is None else listing_dir.parent / "dev"
+        development = result_of("development", before).evidence
+        comparison = _with_holdout(comparison, development, result.evidence, book.config)
+
+    month = pl.col("month").map_elements(run_signals.month_text, return_dtype=pl.String)
+    tables = {
+        "main.csv": result.main,
+        "comparison.csv": comparison,
+        "monthly_long_short.csv": result.monthly.with_columns(month),
+    }
+    folder = run_signals.results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, table in tables.items():
+        table.write_csv(folder / name, float_precision=_DECIMALS)
+        _log.info("wrote %s (%d rows)", folder / name, table.height)
+    for row in comparison.filter(pl.col("verdict").is_not_null()).iter_rows(named=True):
+        _log.info("verdict %s: %s", row["universe"], row["verdict"])
+    return 0
+
+
+def _with_holdout(
+    comparison: pl.DataFrame,
+    development: Mapping[str, compare.UniverseEvidence],
+    holdout: Mapping[str, compare.UniverseEvidence],
+    config: Config,
+) -> pl.DataFrame:
+    """``comparison`` of the holdout months, with the verdict of the whole rule.
+
+    The rule reads the development period and only the sign of the holdout's gap.
+    """
+    evidence = {
+        universe: replace(found, holdout=holdout[universe].development)
+        for universe, found in development.items()
+    }
+    verdicts = compare.verdict(evidence, config)
+    rows = comparison.to_dicts()
+    for row in rows:
+        if row["verdict"] is not None:  # the primary comparison on ``all``
+            judged = verdicts[row["universe"]]
+            row["verdict"] = str(judged.verdict)
+            row["p_value_holm"] = judged.adjusted_p_value
+            row |= {c.name.lower(): holds for c, holds in judged.conditions.items()}
+    return pl.DataFrame(rows, schema=comparison.schema)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
