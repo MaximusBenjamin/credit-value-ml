@@ -1,7 +1,7 @@
 """M2 on invented tables: its columns, the batched training, and C43-C46.
 
 Tests that train a net need PyTorch and are skipped without it (it is installed
-on Linux only). They use the GPU when one is visible.
+on Linux only). They use the GPU when one is visible; C45 and C46 run only there.
 
 C43-C46 run the whole path in the shared artificial world of ``worlds``. C43 and
 C46 use the fixed :data:`SETTINGS`. C44 and C45 compare with L1: there both
@@ -69,6 +69,12 @@ def quiet() -> Iterator[None]:
 def _device() -> str:
     torch = pytest.importorskip("torch")
     return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def _needs_gpu() -> None:
+    """C45 and C46 train too many nets for a processor to finish in useful time."""
+    if _device() != "cuda":
+        pytest.skip("needs the GPU: box run <task> --gpu")
 
 
 @pytest.fixture
@@ -583,12 +589,13 @@ _C45_FAILS_IN_HY = pytest.mark.xfail(
 
 @pytest.mark.parametrize("universe", ["ig", pytest.param("hy", marks=_C45_FAILS_IN_HY)])
 def test_C45_with_interactions_M2_fits_better_than_L1_out_of_fold(universe: str) -> None:
-    _device()  # skips before the panel is built
+    _needs_gpu()  # skips before the panel is built
     errors = _c45_errors()
     assert errors["M2"][universe] < errors["L1"][universe], universe
 
 
 def test_C46_without_mispricing_there_is_no_return_but_carry() -> None:
+    _needs_gpu()
     means = []
     for seed in worlds.NULL_SEEDS:
         data = worlds.world(seed, 0.0)
