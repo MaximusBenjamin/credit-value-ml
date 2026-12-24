@@ -11,18 +11,28 @@ with their interval and no p-value.
 
 "Beats" means that the 95% interval of the gap lies above zero. One arm "is
 matched by" another when it does not beat it.
+
+``python -m cvml.evaluate.classification [--period development]`` writes
+``classification.csv`` from the signals of the long run.
 """
 
-from collections.abc import Mapping
+import argparse
+import logging
+import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
+from pathlib import Path
 
 import polars as pl
 
+from cvml.config import load_config
 from cvml.data.calendar import account
+from cvml.data.panel import load_panel
 from cvml.evaluate import compare, decompose
 from cvml.models import ordinal
 from cvml.portfolio import sorts
+from cvml.run_signals import add_period_argument, load_inputs, load_signals, results_dir
 
 __all__ = [
     "ARMS",
@@ -32,6 +42,7 @@ __all__ = [
     "Classification",
     "compare_arms",
     "m1_rank",
+    "main",
     "reading",
     "sentence",
 ]
@@ -279,3 +290,47 @@ def _pairs(
                 }
             )
     return pl.DataFrame(rows).sort("universe", maintain_order=True)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``classification.csv``: the four tables, told apart by ``table``.
+
+    M1-rank is made here from M1's saved signal and the target of the run.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.classification")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in ARMS
+        if arm != "m1-rank"
+    }
+    inputs = load_inputs(period, listing_dir=listing_dir, job_dir=job_dir)
+    target = inputs.keys.select(*_KEYS, "hy").with_columns(inputs.target["y"])
+    signals["m1-rank"] = m1_rank(signals["m1"], target, config.base_seed)
+    panel = load_panel()
+    result = compare_arms(sorts.prepare(panel, config), signals, decompose.bond_parts(panel))
+    tables = {
+        "arms": result.arms,
+        "gaps": result.gaps,
+        "pairs": result.pairs,
+        "readings": result.readings,
+    }
+    folder = results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    pl.concat(
+        [table.select(pl.lit(name).alias("table"), pl.all()) for name, table in tables.items()],
+        how="diagonal",
+    ).write_csv(folder / "classification.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

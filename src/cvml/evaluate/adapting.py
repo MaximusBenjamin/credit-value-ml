@@ -24,20 +24,43 @@ The tables of the tuning:
     scored at every date.
 
 Every summary has the columns :data:`COLUMNS`, so that they stack into one file.
+
+``python -m cvml.evaluate.adapting [--period development]`` reads these tables
+from the units of the long runs and writes ``adapting.csv`` and
+``chosen_settings.csv``. Repeats and swaps are not run in the holdout, so there
+it leaves out the own-date advantage, the mean losses and the noise shares.
 """
 
+import argparse
 import hashlib
-from collections.abc import Mapping
+import json
+import logging
+import sys
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 from numpy.typing import NDArray
 
-from cvml.config import Config, Period
+from cvml.checkpoint import Key, load_unit
+from cvml.config import Config, Month, Period, load_config
+from cvml.data.panel import load_panel
 from cvml.evaluate import stats
 from cvml.evaluate.compare import MONTH, SharpeDifference, sharpe_difference
-from cvml.portfolio.sorts import UNIVERSES, Book, backtest
+from cvml.models import tune
+from cvml.models.xgb import SPACE
+from cvml.portfolio.sorts import UNIVERSES, Book, backtest, prepare
+from cvml.run_signals import (
+    LISTINGS,
+    add_period_argument,
+    load_signals,
+    month_text,
+    results_dir,
+    stage,
+    studies,
+)
 
 # Random halvings of the issuers behind the own-date advantage.
 SPLITS = 100
@@ -53,6 +76,9 @@ SHARPE_PAIRS = {5: ("m1", "m1-fixed"), 6: ("m1-long", "m1")}
 FIT_VARIANTS = {5: "m1-fixed", 6: "m1-long"}
 
 HINDSIGHT = "hindsight (bound, not usable in practice)"
+# The date in the unit names of the one study of M1-fixed.
+_FIXED_DATE = Month(2008, 1).index
+_REPOSITORY = Path(__file__).resolve().parents[3]
 COLUMNS = {
     "universe": pl.String,
     "measure": pl.String,
@@ -154,20 +180,19 @@ def sharpe_rows(gaps: Mapping[tuple[int, str], SharpeDifference]) -> pl.DataFram
     )
 
 
-def secondary_inputs(
-    fit_rows: pl.DataFrame, gaps: Mapping[tuple[int, str], SharpeDifference]
-) -> pl.DataFrame:
+def secondary_inputs(summaries: pl.DataFrame) -> pl.DataFrame:
     """The tests of questions 5 and 6 as ``secondary.secondary_table`` reads them.
 
-    ``fit_rows`` holds the :func:`fit_gap` summaries of both variants.
+    ``summaries`` holds the rows of :func:`fit_gap` of both variants and those of
+    :func:`sharpe_rows`, as ``adapting.csv`` does.
     """
     out = []
     for question, variant in FIT_VARIANTS.items():
+        pair = " minus ".join(SHARPE_PAIRS[question])
         for universe in UNIVERSES:
-            row = fit_rows.filter(universe=universe, of=variant, period="all").row(0, named=True)
-            out.append((question, "fit", universe, row["value"], row["p_value"]))
-    for (question, universe), gap in gaps.items():
-        out.append((question, "sharpe", universe, gap.difference, gap.p_value))
+            for test, measure, of in (("fit", "fit_gap", variant), ("sharpe", "sharpe_gap", pair)):
+                rows = summaries.filter(universe=universe, measure=measure, of=of, period="all")
+                out.append((question, test, universe, *rows.select("value", "p_value").row(0)))
     return pl.DataFrame(
         out, schema=["question", "test", "universe", "estimate", "p_value"], orient="row"
     )
@@ -476,3 +501,143 @@ def _row(
 
 def _table(rows: list[tuple[object, ...]]) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=COLUMNS, orient="row")
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``adapting.csv`` and ``chosen_settings.csv``.
+
+    The trials of a study and the swaps are read from the stage that ``trials``
+    of ``signals.json`` or ``variants.json`` names for them: ``m1``, ``m1-fixed``,
+    ``m1-repeat-1``, ``m1-repeat-2`` and ``swap``.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.adapting")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    months: Period = getattr(config.periods, period)
+    committed = listing_dir or results_dir(period, _REPOSITORY)
+
+    dates = sorted({study.month for study in studies("m1", period, config)})
+    stages: dict[str, str] = {}
+    # signals.json last, so that it comes first, as in ``stage``.
+    for name in reversed(LISTINGS):
+        if (committed / name).exists():
+            stages |= json.loads((committed / name).read_text())["trials"]
+    where = {
+        arm: stage(name, period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm, name in stages.items()
+    }
+
+    trials, issuers = _study_tables(where["m1"], "m1", dates, 0, config)
+    fixed, _ = _study_tables(where["m1-fixed"], "m1-fixed", [_FIXED_DATE], 0, config)
+    repeated = period == "development"  # repeats and swaps are not run in the holdout
+    if repeated:
+        for run in range(1, RUNS):
+            arm = f"m1-repeat-{run}"
+            at = [month.index for month in config.models.repeat_dates]
+            trials = pl.concat([trials, _study_tables(where[arm], arm, at, run, config)[0]])
+
+    fit = pl.concat(
+        pl.read_csv(
+            committed / name,
+            columns=["arm", "protocol", "universe", MONTH, "mse"],
+            schema_overrides={"mse": pl.Float64},
+        )
+        for name in ("fit.csv", "fit_variants.csv")
+    )
+    arms = sorted({arm for pair in SHARPE_PAIRS.values() for arm in pair})
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in arms
+    }
+    panel = load_panel()
+    choices = chosen(trials)
+    fit_rows = [fit_gap(fit, variant, months, config) for variant in FIT_VARIANTS.values()]
+    summaries = [
+        *fit_rows,
+        sharpe_rows(sharpe_gaps(prepare(panel, config), signals, config)),
+        edge_shares(choices, SPACE),
+    ]
+    if repeated:
+        swap = _swap_table(where["swap"], dates)
+        summaries += [
+            advantage_summary(advantage_by_date(issuers, swap, config), config),
+            mean_losses(trials, issuers, swap, SPACE),
+            noise_shares(choices, SPACE),
+        ]
+
+    spreads = (
+        panel.filter(pl.col("eligible") & pl.col(MONTH).is_in(dates))
+        .group_by(
+            universe=pl.when("hy").then(pl.lit("hy")).otherwise(pl.lit("ig")),
+            date=pl.col(MONTH).cast(pl.Int64),
+        )
+        .agg(median_cs=pl.col("cs").cast(pl.Float64).median())
+    )
+    table = chosen_table(trials, chosen(fixed), spreads, SPACE)
+    folder = results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    pl.concat(summaries).write_csv(folder / "adapting.csv", float_precision=10)
+    table.write_csv(folder / "chosen_settings.csv", float_precision=10)
+    return 0
+
+
+def _study_tables(
+    where: tuple[Path, Key], arm: str, dates: Iterable[int], run: int, config: Config
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """``trials`` and ``issuers`` of the studies of ``arm``, both universes."""
+    root, key = where
+    trials, issuers = [], []
+    for universe in UNIVERSES:
+        for date in dates:
+            at = {"universe": pl.lit(universe), "date": pl.lit(date, pl.Int64)}
+            for unit in tune.Study(arm, "m1", universe, date).units(key, config):
+                tables = load_unit(root / unit.name, key)
+                trial = tables["trial"]
+                trials.append(
+                    trial.select(**at, run=pl.lit(run), trial="trial", loss="loss").hstack(
+                        trial.select(list(SPACE))
+                    )
+                )
+                issuers.append(
+                    tables["issuer_loss"].select(
+                        **at,
+                        trial=pl.lit(trial["trial"].item()),
+                        issuer_group="issuer_group",
+                        loss_sum="loss_sum",
+                        rows="rows",
+                    )
+                )
+    return pl.concat(trials), pl.concat(issuers)
+
+
+def _swap_table(where: tuple[Path, Key], dates: Sequence[int]) -> pl.DataFrame:
+    """``swap``: every date's chosen setting and the fixed one, scored at the other dates."""
+    root, key = where
+    tables = []
+    for universe in UNIVERSES:
+        for date in dates:
+            for source in [*(other for other in dates if other != date), None]:
+                of = "fixed" if source is None else month_text(source)
+                unit = root / f"swap/{universe}/{month_text(date)}/{of}"
+                tables.append(
+                    load_unit(unit, key)["issuer_loss"].select(
+                        universe=pl.lit(universe),
+                        date=pl.lit(date, pl.Int64),
+                        source=pl.lit(source, pl.Int64),
+                        issuer_group="issuer_group",
+                        loss_sum="loss_sum",
+                        rows="rows",
+                    )
+                )
+    return pl.concat(tables)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

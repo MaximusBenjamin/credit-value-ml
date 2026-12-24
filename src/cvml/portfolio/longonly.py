@@ -37,12 +37,18 @@ the turnover limit is raised, as little as it takes; the month is marked
 
 Returns are over the matching Treasury return (``ret_vw - tret``). ``month`` in
 every output table is the return month ``t + 1``.
+
+``python -m cvml.portfolio.longonly [--period development]`` writes
+``longonly.csv`` from the signals of the long run.
 """
 
+import argparse
 import logging
 import math
-from collections.abc import Mapping
+import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -53,11 +59,13 @@ from scipy.optimize import linprog
 
 from cvml.config import Config, load_config
 from cvml.data.calendar import account
+from cvml.data.panel import load_panel
 from cvml.evaluate.compare import PARTS, sharpe_difference
-from cvml.evaluate.decompose import portfolio_parts
+from cvml.evaluate.decompose import bond_parts, portfolio_parts
 from cvml.models.protocol import issuer_groups
 from cvml.portfolio import sorts
 from cvml.portfolio.costs import drift, trading_cost, turnover
+from cvml.run_signals import add_period_argument, load_signals, results_dir
 
 __all__ = [
     "BENCHMARK_FACE",
@@ -73,6 +81,7 @@ __all__ = [
     "Month",
     "Solution",
     "long_only",
+    "main",
     "prepare",
     "report",
     "solve",
@@ -91,6 +100,8 @@ TURNOVER_LIMIT = 0.05  # one-way, a month
 NO_SIGNAL = "no-signal"
 # A weight smaller than this is rounding and counts as none.
 _NOTHING = 1e-12
+# The models of the table; NO_SIGNAL is shown beside them.
+_ARMS = ("l0", "l1", "m1", "m2")
 
 Floats = NDArray[np.float64]
 Ints = NDArray[np.int64]
@@ -656,3 +667,35 @@ def report(results: Mapping[str, LongOnly], parts: pl.DataFrame, config: Config)
                     row[name] = gap[name]
             rows.append(row)
     return pl.DataFrame(rows, infer_schema_length=None)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``longonly.csv``: every model and the portfolio without a signal."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.portfolio.longonly")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in _ARMS
+    }
+    # The same signal for every bond that L1 ranks, in the same months.
+    signals[NO_SIGNAL] = signals["l1"].with_columns(signal=pl.lit(0.0))
+    panel = load_panel()
+    book = prepare(panel, config)
+    results = {arm: long_only(book, signal) for arm, signal in signals.items()}
+    table = report(results, bond_parts(panel), config)
+    folder = results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    table.write_csv(folder / "longonly.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

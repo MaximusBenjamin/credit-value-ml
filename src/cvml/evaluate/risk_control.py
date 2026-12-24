@@ -21,9 +21,16 @@ the DTS quintile (``dts``, as in the backtest), the duration quintile and within
 it the spread tercile (``duration_spread``), or the duration quintile
 (``duration``). What a portfolio still carries of DTS, duration and the universe
 return says how good the control is; its return does not.
+
+``python -m cvml.evaluate.risk_control [--period development]`` writes
+``risk_control.csv`` from the signals of the long run.
 """
 
-from collections.abc import Mapping
+import argparse
+import logging
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -31,17 +38,20 @@ from numpy.typing import NDArray
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
 
-from cvml.config import Config, Period
+from cvml.config import Config, Period, load_config
 from cvml.data.calendar import account
+from cvml.data.panel import load_panel
 from cvml.evaluate import stats
 from cvml.portfolio import sorts
 from cvml.portfolio.neutralise import demean, equal_groups
+from cvml.run_signals import add_period_argument, load_signals, results_dir
 
 __all__ = [
     "PREDICTORS",
     "SCHEMES",
     "control_table",
     "dts_elasticity",
+    "main",
     "neutral_quintiles",
     "volatility_cells",
     "volatility_forecasts",
@@ -57,6 +67,8 @@ SCHEMES = {"dts": ("dts",), "duration_spread": ("md_dur", "cs"), "duration": ("m
 # Their group counts. The DTS count is the backtest's own, from the settings.
 DURATION_GROUPS = 5
 SPREAD_GROUPS = 3
+# The linear and the flexible model whose portfolios are neutralised each way.
+_ARMS = ("l1", "m1")
 
 
 def volatility_cells(book: sorts.Book, panel: pl.DataFrame) -> pl.DataFrame:
@@ -319,3 +331,40 @@ def _beta(monthly: pl.DataFrame, config: Config) -> tuple[float, float, float]:
 
 def _root_mean_square(values: NDArray[np.float64]) -> float:
     return float(np.sqrt(np.mean(values**2)))
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``risk_control.csv``: the three tables of this module, told apart by ``table``."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.risk_control")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in _ARMS
+    }
+    panel = load_panel()
+    months: Period = getattr(config.periods, period)
+    cells = volatility_cells(sorts.prepare(panel, config), panel)
+    tables = {
+        "volatility_forecasts": volatility_forecasts(cells, months),
+        "dts_elasticity": dts_elasticity(cells, months, config),
+        "exposures": control_table(panel, signals, months, config),
+    }
+    folder = results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    pl.concat(
+        [table.select(pl.lit(name).alias("table"), pl.all()) for name, table in tables.items()],
+        how="diagonal",
+    ).write_csv(folder / "risk_control.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

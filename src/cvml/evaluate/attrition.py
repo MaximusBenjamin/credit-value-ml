@@ -15,8 +15,15 @@ in; the other return measures stay as in the main table. ::
 
     table = compare_attrition(load_panel(), signals)  # arm name -> cusip, month, signal
     attrition_note(table, "hy")  # None, or what to say beside the verdict
+
+``python -m cvml.evaluate.attrition [--period development]`` writes
+``attrition.csv`` from the signals of the long run.
 """
 
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -27,9 +34,12 @@ from numpy.typing import NDArray
 from cvml.config import Config, Period, load_config
 from cvml.data.calendar import GAP, GONE, account, month_index, next_month_status, returns_locked
 from cvml.data.daily import next_prices
+from cvml.data.panel import load_panel
 from cvml.evaluate import stats
 from cvml.evaluate.compare import sharpe_difference
+from cvml.evaluate.decompose_report import beside_verdict
 from cvml.portfolio.sorts import CARRY_MONTHS, UNIVERSES, Backtest, Book, backtest, prepare
+from cvml.run_signals import add_period_argument, load_signals, results_dir
 
 __all__ = [
     "ARMS",
@@ -37,6 +47,7 @@ __all__ = [
     "attrition_counts",
     "attrition_note",
     "compare_attrition",
+    "main",
     "vanished_returns",
 ]
 
@@ -321,3 +332,54 @@ def _filled(book: Book, vanished: pl.DataFrame) -> Book:
 def _returns_used(result: Backtest, universe: str) -> int:
     legs = result.legs.filter(universe=universe)
     return int((legs["n_bonds"] - legs["n_missing_return"]).sum())
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``attrition.csv``: the repeated comparisons and the counts, told apart by ``table``.
+
+    Where vanished bonds change the reading, the verdict and that change are
+    written as one sentence beside the verdict of the main result.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.attrition")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in ARMS
+    }
+    panel = load_panel()
+    table = compare_attrition(panel, signals)
+    counts = attrition_counts(panel, vanished_returns(panel), getattr(config.periods, period))
+
+    def note(universe: str, verdict: str | None) -> str | None:
+        change = attrition_note(table, universe)
+        return None if change is None else "; ".join(filter(None, (verdict, change))) + "."
+
+    main_rows = table.filter(variant=VARIANTS[0])
+    beside_verdict(
+        period,
+        "note_vanished_bonds",
+        dict(main_rows.select("universe", "difference").iter_rows()),
+        note,
+        listing_dir=listing_dir,
+        job_dir=job_dir,
+    )
+    pl.concat(
+        [
+            part.select(pl.lit(name).alias("table"), pl.all())
+            for name, part in (("comparison", table), ("counts", counts))
+        ],
+        how="diagonal",
+    ).write_csv(results_dir(period, job_dir) / "attrition.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

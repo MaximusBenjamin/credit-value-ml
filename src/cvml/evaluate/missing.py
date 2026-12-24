@@ -14,18 +14,29 @@ arms, so that a difference there comes from the model and not from the universe.
 Every number is a measurement with an interval, not a test of significance::
 
     table = compare_missing(load_panel(), signals)  # arm name -> cusip, month, signal
+
+``python -m cvml.evaluate.missing [--period development]`` writes ``missing.csv``
+from the signals of the long run.
 """
+
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 
 from cvml.config import Config, load_config
 from cvml.data.equity import FINANCIAL_FF17
+from cvml.data.panel import load_panel
 from cvml.evaluate import stats
 from cvml.evaluate.compare import sharpe_difference
 from cvml.portfolio.sorts import UNIVERSES, backtest, prepare
+from cvml.run_signals import add_period_argument, load_signals, results_dir
 
-__all__ = ["ARMS", "compare_missing"]
+__all__ = ["ARMS", "compare_missing", "main"]
 
 # The arms of each training setting: the flexible model and the linear one.
 ARMS = {
@@ -157,3 +168,30 @@ def _compare(m1: pl.DataFrame, l1: pl.DataFrame, config: Config) -> dict[str, ob
             "ci_high": gap.ci_high,
         }
     return cell
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write ``missing.csv``."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.missing")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for pair in ARMS.values()
+        for arm in pair
+    }
+    table = compare_missing(load_panel(), signals)
+    folder = results_dir(period, job_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    table.write_csv(folder / "missing.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,26 +22,37 @@ gap, M1 minus L1, in ``spread_change + default_missing``, without and with
 ``unexplained``. Only the first of the two sums depends on the limit.
 The condition is one of the development period, so ``notes`` mean something only
 for a report over that period.
+
+``python -m cvml.evaluate.decompose_report [--period development]`` writes the
+tables from the signals of the long run.
 """
 
-from collections.abc import Mapping
+import argparse
+import logging
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 from numpy.typing import NDArray
 
-from cvml.config import Config, Month, Period
+from cvml.config import Config, Month, Period, load_config
 from cvml.data.calendar import account
+from cvml.data.panel import load_panel
 from cvml.evaluate import compare, decompose, stats
 from cvml.portfolio import sorts
+from cvml.run_signals import add_period_argument, load_signals, results_dir
 
 __all__ = [
     "CRISES",
     "LIMITS",
     "PRIMARY",
     "Decomposition",
+    "beside_verdict",
     "decomposition_report",
+    "main",
     "split_backtests",
 ]
 
@@ -60,6 +71,11 @@ _SHARED = (*compare.PARTS, "costs")
 _COLUMNS = (*_SHARED, "total")
 # As in the decision rule: a sign condition needs more than rounding error.
 _ZERO = 1e-12
+# The models of the table.
+_ARMS = ("l0", "l1", "m1", "m2")
+# The primary number, computed again from the same signals, may differ by this much.
+_SAME_NUMBER = 1e-9
+_REPOSITORY = Path(__file__).resolve().parents[3]
 
 
 @dataclass(frozen=True)
@@ -282,3 +298,97 @@ def _limits(
         "condition_3": pl.Boolean,
     }
     return pl.DataFrame(rows, schema=schema), notes
+
+
+def beside_verdict(
+    period: str,
+    column: str,
+    primary: Mapping[str, float],
+    note: Callable[[str, str | None], str | None],
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> None:
+    """Check a table's primary number, then write a note beside the verdict.
+
+    ``primary`` is M1's yearly net Sharpe ratio minus L1's by universe, as the
+    caller computed it. ``comparison.csv`` of the main result must agree within
+    1e-9, or this raises and writes nothing. ``note(universe, verdict)`` fills
+    ``column`` of the primary comparison's row. The file is read from the
+    results folder of this run, or else from ``listing_dir`` (by default that of
+    the repository), and written to the former.
+    """
+    folder = results_dir(period, job_dir)
+    target = folder / "comparison.csv"
+    committed = listing_dir or results_dir(period, _REPOSITORY)
+    # As text, so that every other value is written back as it was.
+    table = pl.read_csv(target if target.exists() else committed / target.name, infer_schema=False)
+    flexible, linear = PRIMARY
+    is_primary = (
+        (pl.col("arm") == flexible)
+        & (pl.col("against") == linear)
+        & (pl.col("setting") == "main")
+        & (pl.col("bonds") == "all")
+    )
+    notes = {}
+    for universe in sorts.UNIVERSES:
+        row = table.filter(is_primary, universe=universe)
+        expected = float(row["difference"].item())
+        if not abs(primary[universe] - expected) <= _SAME_NUMBER:
+            raise ValueError(
+                f"{universe}: the primary number is {primary[universe]} here and {expected} "
+                "in comparison.csv"
+            )
+        notes[universe] = note(universe, row["verdict"].item())
+    values = [
+        notes.get(universe) if marked else None
+        for universe, marked in table.select("universe", marked=is_primary).iter_rows()
+    ]
+    folder.mkdir(parents=True, exist_ok=True)
+    table.with_columns(pl.Series(column, values, dtype=pl.String)).write_csv(
+        target, float_precision=10
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    listing_dir: Path | None = None,
+    job_dir: Path | None = None,
+) -> int:
+    """Write the three tables of the decomposition, and any note beside the verdict."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.decompose_report")
+    add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    config = load_config()
+    signals = {
+        arm: load_signals(arm, "b", period, listing_dir=listing_dir, job_dir=job_dir)
+        for arm in _ARMS
+    }
+    panel = load_panel()
+    parts = {limit: decompose.bond_parts(panel, large_move=limit) for limit in LIMITS}
+    report = decomposition_report(
+        sorts.prepare(panel, config), signals, parts, getattr(config.periods, period)
+    )
+
+    gaps = report.limits.filter(pl.col("against").is_not_null(), limit=decompose.LARGE_MOVE)
+    # The notes are about condition 3, which is one of the development period.
+    notes = report.notes if period == "development" else {}
+    beside_verdict(
+        period,
+        "note_large_move",
+        dict(gaps.select("universe", "total").iter_rows()),
+        lambda universe, _: notes.get(universe),
+        listing_dir=listing_dir,
+        job_dir=job_dir,
+    )
+    folder = results_dir(period, job_dir)
+    report.periods.write_csv(folder / "decomposition.csv", float_precision=10)
+    report.third.write_csv(folder / "decomposition_third.csv", float_precision=10)
+    report.limits.write_csv(folder / "decomposition_limits.csv", float_precision=10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

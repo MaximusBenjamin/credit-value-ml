@@ -15,6 +15,7 @@ from cvml.data import calendar
 from cvml.data.panel import build_panel
 from cvml.evaluate import adapting, stats
 from cvml.evaluate.compare import sharpe_difference
+from cvml.models import linear, tune, xgb
 from cvml.portfolio import sorts
 from cvml.synthetic import SyntheticSettings, generate
 
@@ -391,7 +392,7 @@ def test_sharpe_gaps_take_the_pairs_of_questions_5_and_6() -> None:
         adapting.fit_gap(fit, variant, config.periods.development, config)
         for variant in adapting.FIT_VARIANTS.values()
     )
-    tests = adapting.secondary_inputs(fit_rows, gaps)
+    tests = adapting.secondary_inputs(pl.concat([fit_rows, rows]))
     assert tests.height == 8
     for row in tests.iter_rows(named=True):
         key = (row["question"], row["universe"])
@@ -400,3 +401,40 @@ def test_sharpe_gaps_take_the_pairs_of_questions_5_and_6() -> None:
         else:
             # The plan's order: the variant's error minus that of M1.
             assert (row["estimate"] > 0) == (row["question"] == 5)
+
+
+# Where a setting is drawn in its range, as a share: the ends, either side of the
+# hundredth that counts as the edge, and the inside.
+_PLACES = st.sampled_from([0.0, 0.005, 0.02, 0.5, 0.98, 0.995, 1.0])
+
+
+@pytest.mark.parametrize("model", ["l1", "m1"])
+@settings(max_examples=50, deadline=None)
+@given(data=st.data())
+def test_chosen_and_the_edge_rule_are_the_same_as_in_tuning(
+    model: str, data: st.DataObject
+) -> None:
+    space = linear.SPACE if model == "l1" else xgb.SPACE
+    rows = []
+    for trial in range(data.draw(st.integers(1, 6))):
+        row: dict[str, object] = {"trial": trial, "loss": data.draw(st.sampled_from([0.1, 0.2]))}
+        for name, (low, high, kind) in space.items():
+            place = data.draw(_PLACES)
+            if kind.endswith("int"):
+                row[name] = round(low + place * (high - low))
+            elif kind == "log":
+                row[name] = float(np.exp(np.log(low) + place * (np.log(high) - np.log(low))))
+            else:
+                row[name] = low + place * (high - low)
+        rows.append(row)
+    trials = pl.DataFrame(data.draw(st.permutations(rows)))
+
+    settings_, edges = tune.chosen(trials, model)  # type: ignore[arg-type]
+    both = [
+        trials.with_columns(universe=pl.lit(u), date=pl.lit(1), run=pl.lit(0)) for u in UNIVERSES
+    ]
+    choices = adapting.chosen(pl.concat(both))
+
+    assert choices.filter(universe="ig").select(list(space)).row(0, named=True) == settings_
+    shares = adapting.edge_shares(choices, space).filter(universe="ig")
+    assert [row["of"] for row in shares.iter_rows(named=True) if row["value"] == 1.0] == edges
