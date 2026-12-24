@@ -1,0 +1,91 @@
+{
+ "period": "development",
+ "stages": {
+  "inputs": {
+   "root": "t18/40bfc60f7162/run/inputs",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "57e7086329d997a424300809ebfbdcf07894c21ecffdd64c995607d1fbb42c67",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals": {
+   "root": "t18/40bfc60f7162/run/signals",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-l1": {
+   "root": "t18/40bfc60f7162/run/tune-l1",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-m1": {
+   "root": "t18/40bfc60f7162/run/tune-m1",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-m2": {
+   "root": "t18/40bfc60f7162/run/tune-m2",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-l1": {
+   "root": "t18/40bfc60f7162/run/signals-l1",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-m1": {
+   "root": "t18/40bfc60f7162/run/signals-m1",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-m2": {
+   "root": "t18/40bfc60f7162/run/signals-m2",
+   "key": {
+    "commit": "40bfc60f7162f454a1e534aa42e450ef18036ce0",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  }
+ },
+ "signals": {
+  "l0/month": "signals",
+  "l1/a": "signals-l1",
+  "l1/b": "signals-l1",
+  "m1/a": "signals-m1",
+  "m1/b": "signals-m1",
+  "m2/a": "signals-m2",
+  "m2/b": "signals-m2"
+ },
+ "trials": {
+  "l1": "tune-l1",
+  "m1": "tune-m1",
+  "m2": "tune-m2"
+ }
+}
