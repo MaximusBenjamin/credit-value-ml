@@ -2,8 +2,9 @@
 
     python -m cvml.run_signals [--period development] [--month 2007-12 ...]
 
-It runs in a box job, from ``$CVML_OUT`` and ``$CVML_COMMIT``. Each stage is one
-:func:`cvml.supervise.supervise` call with its own root ``$CVML_OUT/run/<stage>``:
+It runs in a box job started with ``--gpu --heavy``, from ``$CVML_OUT`` and
+``$CVML_COMMIT``. Each stage is one :func:`cvml.supervise.supervise` call with its
+own root ``$CVML_OUT/run/<stage>``, in this order:
 
 ``inputs``
     One unit, ``inputs``, with the tables ``keys`` (who and when), ``target``
@@ -15,9 +16,19 @@ It runs in a box job, from ``$CVML_OUT`` and ``$CVML_COMMIT``. Each stage is one
     with ``scores`` (``cusip``, ``assignment``, ``fold``, ``seed``,
     ``predicted``; L0 is fitted within the month, so the first two are empty)
     and ``signal`` (``cusip``, ``month``, ``signal``: actual minus predicted).
+``tune-l1``, then ``tune-m1`` beside ``tune-m2``
+    One unit per trial of every study of :func:`studies`, as
+    :func:`cvml.models.tune.tune` writes it. M2's Huber threshold comes from L1's
+    finished study of the same universe and date.
+``signals-l1`` and ``signals-m1`` beside ``signals-m2``
+    One unit ``<model>/<a or b>/<universe>/<YYYY-MM>`` with the same two tables as
+    L0, made with the chosen settings of the retuning date of the month. Under
+    protocol B a month is fitted by itself; under protocol A one fit serves every
+    formation month of a year.
 
-The units of L1, M1 and M2 are listed here (:func:`tuning_units`,
-:func:`signal_units`) and not computed yet.
+The CPU stages run their studies and fits side by side on ``$CVML_THREADS``
+processes, which map one copy of the model's inputs from a temporary folder of
+the worker. The net runs on the GPU, one unit at a time.
 
 It then writes to ``$CVML_OUT/results/dev`` (``holdout``) the file
 ``signals.json``, which names the root and key of every stage, and ``fit.csv``.
@@ -33,28 +44,36 @@ say which: :func:`load_signals` asks for all months unless it is told the same.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
+import multiprocessing
 import os
 import sys
+import tempfile
+import time
 import tomllib
-from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass, replace
+from functools import cache
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import polars as pl
+from numpy.typing import NDArray
 
 from cvml.checkpoint import Key, load_unit, read_mark, write_unit
 from cvml.config import Config, load_config
 from cvml.data import calendar, equity, manifest, panel
 from cvml.features import build
 from cvml.models import common, linear, tune
-from cvml.supervise import Task, Unit, read_task, supervise
+from cvml.models.protocol import protocol_a, protocol_b
+from cvml.supervise import Task, Unit, pool_map, read_task, supervise
 
 __all__ = [
+    "MODELS",
     "PERIODS",
     "Inputs",
     "add_period_argument",
@@ -76,15 +95,25 @@ __all__ = [
 
 PERIODS = ("development", "holdout")
 UNIVERSES = ("ig", "hy")
+# The tuned models, L1 first: M2 takes its Huber threshold from L1's studies.
+MODELS: tuple[common.ModelName, ...] = ("l1", "m1", "m2")
 LISTINGS = ("signals.json", "variants.json")
 
 _FOLDERS = {"development": "dev", "holdout": "holdout"}
 # L0 is fitted within the month, so it has no protocol.
 _L0_PROTOCOL = "month"
+_PROTOCOLS = ("a", "b")
 _INPUTS = "inputs"
 _SIGNALS = "signals"
-# The columns of a trust check are log spreads and signals near zero.
+# The columns of a trust check are log spreads, their losses and signals near zero.
 _SIGNAL_TOLERANCE = 1e-6
+_SCORES = {
+    "row": pl.Int64,
+    "assignment": pl.Int64,
+    "fold": pl.Int64,
+    "seed": pl.Int64,
+    "predicted": pl.Float64,
+}
 # Set to 1 before a pool starts: otherwise each of its processes starts a thread
 # for every core.
 _THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "POLARS_MAX_THREADS")
@@ -92,6 +121,8 @@ _REPOSITORY = Path(__file__).resolve().parents[2]
 _WORKER = (sys.executable, "-m", "cvml.run_signals")
 
 _log = logging.getLogger(__name__)
+
+Floats = NDArray[np.float64]
 
 
 @dataclass(frozen=True)
@@ -177,18 +208,24 @@ def formation_months(period: str, config: Config | None = None) -> list[int]:
 # --- the units ----------------------------------------------------------------
 
 
-def studies(model: common.ModelName, period: str, config: Config | None = None) -> list[tune.Study]:
+def studies(
+    model: common.ModelName,
+    period: str,
+    config: Config | None = None,
+    months: Iterable[int] | None = None,
+) -> list[tune.Study]:
     """The tuning studies of a model: every retuning date its signals use, IG first.
 
     A date is used by protocol B (the latest retuning month) or protocol A (the
     January of the year). M2 has the pseudo-Huber loss; its threshold comes from
-    L1's study of the same date and is not set here.
+    L1's study of the same date and is not set here. ``months`` are some of the
+    formation months of ``period``; all of them when not given.
     """
     config = config or load_config()
     dates = sorted(
         {
             common.retuning_date(month, protocol, config)
-            for month in formation_months(period, config)
+            for month in _months(period, config, months)
             for protocol in ("a", "b")
         }
     )
@@ -200,12 +237,17 @@ def studies(model: common.ModelName, period: str, config: Config | None = None) 
     ]
 
 
-def tuning_units(model: common.ModelName, period: str, config: Config | None = None) -> list[str]:
+def tuning_units(
+    model: common.ModelName,
+    period: str,
+    config: Config | None = None,
+    months: Iterable[int] | None = None,
+) -> list[str]:
     """``<model>/<universe>/<retuning month>/trial-<nnn>``, study by study."""
     config = config or load_config()
     return [
         study.unit_name(trial)
-        for study in studies(model, period, config)
+        for study in studies(model, period, config, months)
         for trial in range(config.models.tuning_trials)
     ]
 
@@ -400,12 +442,15 @@ def run(
     stock_file: Path | None = None,
     derived: Path | None = None,
     worker: Sequence[str] = _WORKER,
+    models: Sequence[common.ModelName] = MODELS,
+    net_device: str = "cuda",
 ) -> int:
     """Run the stages under ``job_dir/run`` and write the results; 0 when all is complete.
 
     ``panel_file`` and ``stock_file`` name other raw tables than the pinned ones,
     for the artificial panel; then ``derived`` says where the panel built from
-    them is kept. ``worker`` starts a worker process.
+    them is kept. ``worker`` starts a worker process. ``models`` are the tuned
+    models beside L0 (M2 needs L1), and ``net_device`` is where M2 is trained.
     """
     check_period(period)
     config = load_config()
@@ -442,26 +487,58 @@ def run(
 
     mark = read_mark(root / _INPUTS, inputs_key)
     assert mark is not None
-    signals_key = Key(
+    # The key of every later stage: they all read the tables of this one.
+    key = Key(
         commit,
         inputs_key.settings_hash,
         _hash_of(sha256 for _, sha256 in mark.files.values()),
         digest,
     )
-    units = [
-        Unit(name, signals_key) for name in signal_units("l0", "month", period, config, months)
-    ]
-    signals_root = job_dir / "run" / _SIGNALS
-    spec = {"stage": _SIGNALS, "inputs": [str(root), asdict(inputs_key)]}
-    code = supervise(
-        units,
-        [*worker, "--worker", json.dumps(spec)],
-        signals_root,
-        absolute_tolerance=_SIGNAL_TOLERANCE,
+
+    def spec_of(name: str) -> list[Any]:
+        """The root and key of a stage, as a worker's spec holds them."""
+        return [str(job_dir / "run" / name), asdict(key)]
+
+    def call(name: str, units: Sequence[str], spec: dict[str, Any]) -> _Call:
+        spec = {**spec, "inputs": [str(root), asdict(inputs_key)], "period": period}
+        stages[name] = (job_dir / "run" / name, key)
+        command = [*worker, "--worker", json.dumps(spec)]
+        return _Call(name, [Unit(unit, key) for unit in units], command, stages[name][0])
+
+    def tuning(model: common.ModelName) -> _Call:
+        spec = {"stage": "tune", "model": model, "l1": spec_of("tune-l1"), "device": net_device}
+        return call(f"tune-{model}", tuning_units(model, period, config, months), spec)
+
+    def fits(model: common.ModelName) -> _Call:
+        spec = {
+            "stage": "fits",
+            "model": model,
+            "l1": spec_of("tune-l1"),
+            "tuned": spec_of(f"tune-{model}"),
+            "device": net_device if model == "m2" else "cpu",
+        }
+        # Protocol A first: its fits are the long ones.
+        units = [
+            unit
+            for protocol in _PROTOCOLS
+            for unit in signal_units(model, protocol, period, config, months)
+        ]
+        return call(f"signals-{model}", units, spec)
+
+    on_cpu = [model for model in models if model != "m2"]
+    on_gpu = [model for model in models if model == "m2"]
+    l0 = signal_units("l0", "month", period, config, months)
+    code = (
+        _in_turn([call(_SIGNALS, l0, {"stage": _SIGNALS})])
+        or _in_turn([tuning(model) for model in on_cpu if model == "l1"])
+        or _together(
+            [tuning(model) for model in on_cpu if model != "l1"],
+            [tuning(model) for model in on_gpu],
+        )
+        or _together([fits(model) for model in on_cpu], [fits(model) for model in on_gpu])
     )
     if code:
         return code
-    stages[_SIGNALS] = (signals_root, signals_key)
 
     folder = results_dir(period, job_dir)
     folder.mkdir(parents=True, exist_ok=True)
@@ -474,23 +551,76 @@ def run(
             }
             for name, (where, key) in stages.items()
         },
-        "signals": {f"l0/{_L0_PROTOCOL}": _SIGNALS},
-        "trials": {},
+        "signals": {
+            f"l0/{_L0_PROTOCOL}": _SIGNALS,
+            **{f"{model}/{p}": f"signals-{model}" for model in models for p in _PROTOCOLS},
+        },
+        "trials": {model: f"tune-{model}" for model in models},
     }
     _replace(folder / LISTINGS[0], json.dumps(listing, indent=1) + "\n")
 
-    signal = load_signals(
-        "l0",
-        _L0_PROTOCOL,
-        period,
-        months=months,
-        listing_dir=folder,
-        job_dir=job_dir,
+    inputs = _read_inputs(*stages[_INPUTS])
+    fit = pl.concat(
+        fit_table(
+            load_signals(arm, protocol, period, months=months, listing_dir=folder, job_dir=job_dir),
+            inputs,
+            arm,
+            protocol,
+        )
+        for arm, protocol in [("l0", _L0_PROTOCOL), *((m, p) for m in models for p in _PROTOCOLS)]
     )
-    fit = fit_table(signal, _read_inputs(*stages[_INPUTS]), "l0", _L0_PROTOCOL)
     _replace(folder / "fit.csv", fit.write_csv())
     _log.info("wrote %s and fit.csv (%d rows) for %d months", LISTINGS[0], fit.height, len(months))
     return 0
+
+
+class _Call(NamedTuple):
+    """One stage for the supervisor."""
+
+    name: str
+    units: list[Unit]
+    command: list[str]
+    root: Path
+
+
+def _in_turn(calls: Sequence[_Call]) -> int:
+    """Supervise one stage after another; stops at the first that fails."""
+    for stage_call in calls:
+        name, started = stage_call.name, time.monotonic()
+        print(f"stage {name}: {len(stage_call.units)} units", flush=True)
+        code = supervise(
+            stage_call.units,
+            stage_call.command,
+            stage_call.root,
+            absolute_tolerance=_SIGNAL_TOLERANCE,
+        )
+        ended = "failed" if code else "complete"
+        print(f"stage {name}: {ended} after {time.monotonic() - started:.0f} s", flush=True)
+        if code:
+            return code
+    return 0
+
+
+def _together(here: Sequence[_Call], beside: Sequence[_Call]) -> int:
+    """The stages ``here`` in turn, and at the same time those ``beside`` them.
+
+    The second lot is supervised by a process of its own, so that an interrupt
+    still ends every worker.
+    """
+    other = multiprocessing.get_context("spawn").Process(target=_exit_with, args=(beside,))
+    other.start()
+    try:
+        code = _in_turn(here)
+        other.join()
+    except BaseException:
+        other.terminate()  # its supervisor then ends its worker
+        other.join()
+        raise
+    return code or int(other.exitcode != 0)
+
+
+def _exit_with(calls: Sequence[_Call]) -> None:
+    sys.exit(_in_turn(calls))
 
 
 def _pinned_files() -> list[manifest.RawFile]:
@@ -575,17 +705,216 @@ def _signals_worker(spec: dict[str, Any], task: Task) -> None:
                 "predicted": predicted,
             }
         )
-        signal = pl.DataFrame(
-            {
-                "cusip": ids,
-                "month": pl.Series(np.full(now.size, formation, dtype=np.int64)),
-                "signal": y[now] - predicted,
-            }
-        )
+        signal = _signal_table(ids, formation, y[now] - predicted)
         write_unit(task.out / unit.name, unit.key, {"scores": scores, "signal": signal})
 
 
-_WORKERS = {_INPUTS: _inputs_worker, _SIGNALS: _signals_worker}
+def _signal_table(cusip: pl.Series, month: int, signal: Floats) -> pl.DataFrame:
+    months = pl.Series(np.full(len(cusip), month, dtype=np.int64))
+    return pl.DataFrame({"cusip": cusip, "month": months, "signal": signal})
+
+
+@dataclass(frozen=True)
+class _Shared:
+    """One copy on disk of what a model reads, for every process of a pool to map."""
+
+    folder: Path
+    key: Key
+
+    def __call__(self, study: tune.Study | None = None) -> tuple[pl.DataFrame, Floats, Floats]:
+        """The key table, the inputs and the target, as :data:`cvml.models.tune.Load`."""
+        return _mapped(self.folder, self.key)
+
+
+@cache
+def _mapped(folder: Path, key: Key) -> tuple[pl.DataFrame, Floats, Floats]:
+    keys = load_unit(folder / "keys", key)["keys"]
+    return keys, np.load(folder / "X.npy", mmap_mode="r"), np.load(folder / "y.npy", mmap_mode="r")
+
+
+@contextlib.contextmanager
+def _shared(spec: dict[str, Any]) -> Iterator[_Shared]:
+    """The inputs of ``spec["model"]``, built once, in a new folder that goes at the end.
+
+    Each process that built them itself would hold its own copy, several GB for L1.
+    """
+    root, raw_key = spec["inputs"]
+    key = Key(**raw_key)
+    with tempfile.TemporaryDirectory(prefix="shared-") as folder:
+        inputs = _read_inputs(Path(root), key)
+        np.save(Path(folder) / "X.npy", _design(spec["model"], inputs))
+        np.save(Path(folder) / "y.npy", inputs.target["y"].to_numpy())
+        write_unit(Path(folder) / "keys", key, {"keys": inputs.keys})
+        del inputs
+        yield _Shared(Path(folder), key)
+
+
+def _design(model: common.ModelName, inputs: Inputs) -> Floats:
+    if model == "l1":
+        return linear.l1_design(inputs.linear)
+    if model == "m1":
+        return inputs.tree.to_numpy()
+    # Imported here: only the net needs its module.
+    from cvml.models import mlp
+
+    return mlp.design(inputs.linear)
+
+
+def _processes() -> int:
+    """How many processes a CPU stage runs side by side."""
+    return int(os.environ.get("CVML_THREADS") or 1)
+
+
+def _stored(where: list[Any]) -> tuple[Path, Key]:
+    root, key = where
+    return Path(root), Key(**key)
+
+
+def _tune_worker(spec: dict[str, Any], task: Task) -> None:
+    config = load_config()
+    model = spec["model"]
+    wanted = {unit.name.rsplit("/", 1)[0] for unit in task.units}
+    found = [study for study in studies(model, spec["period"], config) if study.name in wanted]
+    if model == "m2":
+        l1_root, l1_key = _stored(spec["l1"])
+        found = [
+            replace(
+                study,
+                huber_slope=tune.huber_threshold(
+                    study.universe, study.month, l1_key, l1_root, config
+                ),
+                device=spec["device"],
+            )
+            for study in found
+        ]
+    with _shared(spec) as load:
+        processes = 1 if model == "m2" else _processes()
+        tune.tune(found, load, task.units, task.root, task.out, config, processes)
+
+
+@dataclass(frozen=True)
+class _Fit:
+    """One item of the pool: a month under protocol B, a year under protocol A."""
+
+    model: common.ModelName
+    protocol: str
+    universe: str
+    months: tuple[int, ...]  # all that the one fit, or the 25 of a month, scores
+    units: tuple[tuple[int, Unit], ...]  # the months to write, each with its unit
+    settings: dict[str, float]
+    huber_slope: float | None
+    shared: _Shared
+    out: Path
+    config: Config
+    device: str
+
+
+def _fits_worker(spec: dict[str, Any], task: Task) -> None:
+    # For every process a pool of this stage starts.
+    os.environ.update(dict.fromkeys(_THREADS, "1"))
+    config = load_config()
+    model = spec["model"]
+    every = formation_months(spec["period"], config)
+    items: dict[tuple[str, str, tuple[int, ...]], list[tuple[int, Unit]]] = {}
+    for unit in task.units:
+        _, protocol, universe, text = unit.name.split("/")
+        month = month_index(text)
+        # Under A the fit is that of the whole year, also when one month is asked for.
+        year = tuple(m for m in every if (m - 1) // 12 == (month - 1) // 12)
+        months = year if protocol == "a" else (month,)
+        items.setdefault((protocol, universe, months), []).append((month, unit))
+
+    @cache
+    def chosen(universe: str, date: int) -> tuple[dict[str, float], float | None]:
+        root, key = _stored(spec["tuned"])
+        study = tune.Study(model, model, universe, date)
+        settings = tune.chosen(tune.load_trials(study, key, root, config), model)[0]
+        if model != "m2":
+            return settings, None
+        l1_root, l1_key = _stored(spec["l1"])
+        return settings, tune.huber_threshold(universe, date, l1_key, l1_root, config)
+
+    with _shared(spec) as shared:
+        jobs = []
+        for (protocol, universe, months), units in items.items():
+            date = common.retuning_date(months[0], "a" if protocol == "a" else "b", config)
+            settings, slope = chosen(universe, date)
+            job = _Fit(
+                model,
+                protocol,
+                universe,
+                months,
+                tuple(units),
+                settings,
+                slope,
+                shared,
+                task.out,
+                config,
+                spec["device"],
+            )
+            jobs.append(job)
+        if model != "m2" and _processes() > 1:
+            pool_map(_fit, jobs, _processes())
+        else:
+            for job in jobs:
+                _fit(job)
+
+
+def _fit(job: _Fit) -> None:
+    """Fit and write the units of one item."""
+    started = time.monotonic()
+    keys, X, y = job.shared()
+    rows = common.in_play(keys, job.universe)
+    split = protocol_a if job.protocol == "a" else protocol_b
+    splits = list(split(keys, rows, job.months, job.config))
+    # The unit's name without the model, so that models share their random draws.
+    first = month_text(job.months[0])
+    name = f"{job.protocol}/{job.universe}/{first[:4] if job.protocol == 'a' else first}"
+    scores = pl.DataFrame(schema=_SCORES)
+    if splits:  # else no eligible bond: the units are finished, with empty tables
+        net = job.model == "m2"
+        scores = common.fit_splits(
+            job.model,
+            X,
+            y,
+            splits,
+            job.settings,
+            unit=name,
+            base_seed=job.config.base_seed,
+            loss="huber" if net else "squared",
+            huber_slope=job.huber_slope,
+            seeds=job.config.models.net_seeds_per_assignment if net else 1,
+            device=job.device,
+        ).sort("row", "assignment", "seed")
+    month = keys["month"].to_numpy()
+    for formation, unit in job.units:
+        now = np.flatnonzero(rows & (month == formation))
+        own = scores.filter(pl.Series(month[scores["row"].to_numpy()] == formation))
+        place = np.searchsorted(now, own["row"].to_numpy())
+        # The average over assignments and seeds.
+        total = np.bincount(place, weights=own["predicted"].to_numpy(), minlength=now.size)
+        predicted = total / np.bincount(place, minlength=now.size)
+        tables = {
+            "scores": own.select(
+                keys["cusip"].gather(own["row"]).alias("cusip"),
+                "assignment",
+                "fold",
+                "seed",
+                "predicted",
+            ),
+            "signal": _signal_table(keys["cusip"].gather(now), formation, y[now] - predicted),
+        }
+        write_unit(job.out / unit.name, unit.key, tables)
+    label = f"{job.model}/{name}"
+    print(f"{label}: fitted and written in {time.monotonic() - started:.1f} s", flush=True)
+
+
+_WORKERS = {
+    _INPUTS: _inputs_worker,
+    _SIGNALS: _signals_worker,
+    "tune": _tune_worker,
+    "fits": _fits_worker,
+}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

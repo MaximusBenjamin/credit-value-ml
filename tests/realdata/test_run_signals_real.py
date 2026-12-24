@@ -1,13 +1,22 @@
-"""The run code on the real panel: the inputs and L0 for one month. No return is used.
+"""The run code on the real panel, without any return.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
-skipped. L1, M1 and M2 are not fitted here.
+skipped. The quick tests make the inputs and L0 for one month. With
+``CVML_REAL_RUN`` set, in a job started with ``--gpu --heavy``, every model and
+stage runs for the last formation month of the development period, which takes
+hours; it reports the time and memory of each stage and recomputes some units
+(C97).
 """
 
 import json
 import os
 import resource
+import subprocess
+import sys
+import threading
 import time
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,14 +29,21 @@ from cvml import checkpoint, run_signals
 from cvml.config import load_config
 from cvml.data import calendar, equity, panel
 from cvml.features import build
-from cvml.models import common, linear
+from cvml.models import common, linear, tune
+from cvml.supervise import Unit
 
 CONFIG = load_config()
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
 
 # The first formation month of the development period.
 MONTH = CONFIG.periods.development.first.index - 1
+# The last one: late windows hold the most rows.
+LATE = CONFIG.periods.development.last.index - 1
 UNIVERSES = ("ig", "hy")
+full_run = pytest.mark.skipif(
+    "CVML_REAL_RUN" not in os.environ or not os.environ.get("CVML_GPU_FRACTION"),
+    reason="set CVML_REAL_RUN in a --gpu --heavy job: every model for one month, hours",
+)
 
 
 class Done(NamedTuple):
@@ -49,6 +65,7 @@ def done(tmp_path_factory: pytest.TempPathFactory) -> Done:
         commit=os.environ["CVML_COMMIT"],
         months=[MONTH],
         derived=root / "derived",
+        models=(),
     )
     assert code == 0
     return Done(job, job / "results" / "dev", time.monotonic() - start)
@@ -130,3 +147,152 @@ def test_real_signals_json_reads_back_and_holds_no_absolute_path(done: Done) -> 
     assert key == checkpoint.Key(**listing["stages"]["signals"]["key"])
     units = run_signals.signal_units("l0", "month", "development", months=[MONTH])
     assert all((root / unit / checkpoint.MARK).exists() for unit in units)
+
+
+# --- every model and stage, one late month ------------------------------------
+
+
+def _sample_memory(samples: list[tuple[datetime, int, int]], stop: threading.Event) -> None:
+    """Once a second, what the job holds: all of it, and without files it can drop."""
+    group = Path("/proc/self/cgroup").read_text().strip().split("::")[1]
+    folder = Path("/sys/fs/cgroup" + group)
+    while not stop.wait(1.0):
+        stat = dict(line.split() for line in (folder / "memory.stat").read_text().splitlines())
+        total = int((folder / "memory.current").read_text())
+        samples.append((datetime.now(UTC), total, int(stat["anon"]) + int(stat["shmem"])))
+
+
+@pytest.fixture(scope="module")
+def late() -> Done:
+    """The command line for one late month, into this job's folder, where it stays."""
+    job = Path(os.environ["CVML_OUT"])
+    samples: list[tuple[datetime, int, int]] = []
+    stop = threading.Event()
+    sampler = threading.Thread(target=_sample_memory, args=(samples, stop))
+    sampler.start()
+    start = time.monotonic()
+    try:
+        assert run_signals.main(["--month", run_signals.month_text(LATE)]) == 0
+    finally:
+        stop.set()
+        sampler.join()
+    seconds = time.monotonic() - start
+
+    print(f"\nrun of {run_signals.month_text(LATE)}: {seconds:.0f} s")
+    print("stage: seconds, peak memory of the job while it ran (all, not droppable), crashes")
+    for record_file in sorted((job / "run").glob("*/run.json"), key=os.path.getmtime):
+        record = json.loads(record_file.read_text())
+        begin = min(datetime.fromisoformat(w["start"]) for w in record["workers"])
+        end = max(datetime.fromisoformat(w["end"]) for w in record["workers"])
+        held = [(total, kept) for when, total, kept in samples if begin <= when <= end]
+        peak = [max((value[i] for value in held), default=0) / 1024**3 for i in (0, 1)]
+        print(
+            f"  {record_file.parent.name}: {(end - begin).total_seconds():.0f} s, "
+            f"{peak[0]:.1f} GB, {peak[1]:.1f} GB, {record['crashed_before_complete']}"
+        )
+    print(f"  whole job: {max(s[1] for s in samples) / 1024**3:.1f} GB")
+    return Done(job, job / "results" / "dev", seconds)
+
+
+@full_run
+def test_real_every_model_and_stage_for_one_late_month(late: Done) -> None:
+    where = {"listing_dir": late.results, "job_dir": late.job}
+    inputs = run_signals.load_inputs("development", **where)
+    wanted = inputs.keys.filter("eligible", pl.col("month") == LATE).select("cusip", "month")
+    for model in run_signals.MODELS:
+        root, key = run_signals.stage(f"tune-{model}", "development", **where)
+        for study in run_signals.studies(model, "development", months=[LATE]):
+            trials = tune.load_trials(study, key, root, CONFIG)
+            assert trials["trial"].to_list() == list(range(CONFIG.models.tuning_trials))
+            settings, edges = tune.chosen(trials, model)
+            ends = [
+                checkpoint.read_mark(root / unit.name, key).finished_ns  # type: ignore[union-attr]
+                for unit in study.units(key, CONFIG)
+            ]
+            # From the first finished trial to the last: 99 of the 100.
+            seconds = (ends[-1] - ends[0]) / 1e9 * len(ends) / (len(ends) - 1)
+            threshold = ""
+            if model == "l1":
+                value = tune.huber_threshold(study.universe, study.month, key, root, CONFIG)
+                threshold = f", Huber threshold {value:.3f}"
+            print(
+                f"\n{study.name}: {seconds:.0f} s for its trials, rows {trials['rows'][0]}, "
+                f"best loss {trials['loss'].min():.5f}, diverged {trials['diverged'].sum()}"
+                f"{threshold}\n  chosen {settings}\n  at the edge {edges}"
+            )
+        for protocol in ("a", "b"):
+            signals = run_signals.load_signals(
+                model, protocol, "development", months=[LATE], **where
+            )
+            assert_frame_equal(signals.select("cusip", "month"), wanted.sort("cusip"))
+    print((late.results / "fit.csv").read_text())
+    print((late.results / "signals.json").read_text())
+
+
+def _again(late: Done, model: str, units: list[str], threads: int, scratch: Path) -> None:
+    """Compute signal units once more, in a new process, into ``scratch``."""
+    where = {"listing_dir": late.results, "job_dir": late.job}
+
+    def stored(name: str) -> list[object]:
+        root, key = run_signals.stage(name, "development", **where)
+        return [str(root), asdict(key)]
+
+    spec = {
+        "stage": "fits",
+        "model": model,
+        "period": "development",
+        "inputs": stored("inputs"),
+        "tuned": stored(f"tune-{model}"),
+        "l1": stored("tune-l1"),
+        "device": "cuda" if model == "m2" else "cpu",
+    }
+    root, key = run_signals.stage(f"signals-{model}", "development", **where)
+    scratch.mkdir()
+    task = scratch / "task.json"
+    asked = [asdict(Unit(name, key)) for name in units]
+    task.write_text(json.dumps({"root": str(root), "out": str(scratch), "units": asked}))
+    command = [sys.executable, "-m", "cvml.run_signals", "--worker", json.dumps(spec), str(task)]
+    subprocess.run(command, env={**os.environ, "CVML_THREADS": str(threads)}, check=True)
+
+
+@full_run
+@pytest.mark.parametrize(
+    ("model", "protocol", "others", "threads"),
+    [
+        # Alone in three new processes, then in a worker that does another unit first.
+        *((model, "b", "", threads) for model in ("m1", "m2") for threads in (14, 4, 14)),
+        *((model, "b", "hy", 1) for model in ("m1", "m2")),
+        # One month under protocol A, alone and with its whole year.
+        ("m1", "a", "", 4),
+        ("m1", "a", "year", 1),
+    ],
+)
+def test_real_C97_a_unit_computed_again_gives_the_same_numbers(
+    late: Done, model: str, protocol: str, others: str, threads: int, tmp_path: Path
+) -> None:
+    month = run_signals.month_text(LATE)
+    name = f"{model}/{protocol}/ig/{month}"
+    before = []
+    if others == "hy":
+        before = [f"{model}/{protocol}/hy/{month}"]
+    elif others == "year":
+        year = [
+            m
+            for m in run_signals.formation_months("development")
+            if (m - 1) // 12 == (LATE - 1) // 12
+        ]
+        before = [f"{model}/a/ig/{run_signals.month_text(m)}" for m in year if m != LATE]
+    _again(late, model, [*before, name], threads, tmp_path / "again")
+
+    root, key = run_signals.stage(
+        f"signals-{model}", "development", listing_dir=late.results, job_dir=late.job
+    )
+    first = checkpoint.load_unit(root / name, key)["scores"]
+    second = checkpoint.load_unit(tmp_path / "again" / name, key)["scores"]
+    assert_frame_equal(second.drop("predicted"), first.drop("predicted"))
+    difference = float((second["predicted"] - first["predicted"]).abs().max())
+    print(
+        f"\n{name}, again with {len(before)} other units, CVML_THREADS={threads}: "
+        f"{first.height} predictions, largest difference {difference:.1e}"
+    )
+    assert difference <= 1e-6

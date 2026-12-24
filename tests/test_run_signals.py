@@ -1,16 +1,23 @@
-"""The run code on the artificial panel: C20, C49 and C50 for L0.
+"""The run code on the artificial panel: C20, C49, C50 and C74.
 
 The artificial panel runs from 2002-08 to 2019-03, so it has holdout months that
-must not show. Run as a script, this file is a worker that dies or fails after
-some units, or records the thread variables a pool of its stage would see.
+must not show. The tuned models run with three trials of small models, on a few
+months; the net only where PyTorch is installed, and on the processor.
+
+Run as a script, this file is a worker: one that dies or fails after some units
+(or halfway through writing one), records the thread variables a pool of its
+stage would see, or only sleeps.
 """
 
 import argparse
+import dataclasses
+import importlib.util
 import json
 import os
 import signal
 import sys
 import tempfile
+import time
 from collections.abc import Iterator, Sequence
 from functools import cache
 from pathlib import Path
@@ -27,8 +34,9 @@ from cvml import checkpoint, run_signals
 from cvml.config import Month, load_config
 from cvml.data import calendar, equity, manifest, panel
 from cvml.features import build
-from cvml.models import common, linear, tune
-from cvml.supervise import pool_map
+from cvml.models import common, linear, mlp, tune, xgb
+from cvml.models.protocol import protocol_a, protocol_b
+from cvml.supervise import Unit, pool_map
 from cvml.synthetic import SyntheticSettings, generate
 
 CONFIG = load_config()
@@ -38,6 +46,38 @@ FIRST, LAST = Month(2007, 12).index, Month(2018, 11).index
 SOME = [Month(2007, 12).index + i for i in range(4)]  # 2007-12 to 2008-03
 UNIVERSES = ("ig", "hy")
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "POLARS_MAX_THREADS")
+# The model tests: few trials of small models.
+SHORT = dataclasses.replace(
+    CONFIG, models=dataclasses.replace(CONFIG.models, tuning_trials=3, shared_trials=2)
+)
+SMALL_TREES = {**xgb.SPACE, "trees": (1, 4, "int"), "depth": (2, 3, "int")}
+SMALL_NET = {**mlp.SPACE, "width": (64, 64, "log_int"), "epochs": (1, 2, "int")}
+TUNED: tuple[common.ModelName, ...] = (
+    ("l1", "m1", "m2") if importlib.util.find_spec("torch") else ("l1", "m1")
+)
+# Two years under protocol A, two retuning dates under protocol B.
+MONTHS = [Month(2007, 12).index + i for i in range(3)]  # 2007-12 to 2008-02
+PROTOCOLS = ("a", "b")
+
+# A worker of the model tests, or a process of its pool: run like this file says.
+if __name__ in ("__main__", "__mp_main__"):
+    run_signals.load_config = lambda: SHORT
+    xgb.SPACE, mlp.SPACE = SMALL_TREES, SMALL_NET
+
+
+@pytest.fixture(scope="module", autouse=True)
+def fixed_threads() -> Iterator[None]:
+    """The same threads for every run here, not what an earlier test left.
+
+    tune() leaves all three variables at 1, and with one thread Polars adds up in
+    another way. The other two stay at 1: with more, the last bits of L1 move, and
+    a pool runs it with 1.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("OMP_NUM_THREADS", "1")
+        patch.setenv("OPENBLAS_NUM_THREADS", "1")
+        patch.setenv("POLARS_MAX_THREADS", "4")
+        yield
 
 
 class Files(NamedTuple):
@@ -93,6 +133,8 @@ def _job(root: Path) -> Path:
 
 
 def _run(job: Path, months: Sequence[int] | None = SOME, **options: Any) -> int:
+    """A run of L0 alone, unless ``models`` are named."""
+    options.setdefault("models", ())
     files = _files()
     return run_signals.run(
         "development",
@@ -459,6 +501,311 @@ def test_a_listing_of_the_other_period_is_refused(short: Done, tmp_path: Path) -
         run_signals.load_inputs("development", listing_dir=folder, job_dir=short.job)
 
 
+# --- L1, M1 and M2 ------------------------------------------------------------
+
+
+def _run_models(
+    job: Path,
+    months: Sequence[int] = MONTHS,
+    models: Sequence[common.ModelName] = TUNED,
+    how: str = "none",
+    threads: int = 1,
+) -> int:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(run_signals, "load_config", lambda: SHORT)
+        patch.setenv("CVML_THREADS", str(threads))
+        worker = _worker(how, 0, job / "marker")
+        return _run(job, months, models=models, net_device="cpu", worker=worker)
+
+
+def _stage_units(job: Path, models: Sequence[str] = TUNED) -> dict[str, dict[str, Any]]:
+    """The tables of every finished unit of every stage after ``inputs``."""
+    stages = [f"{kind}-{model}" for kind in ("tune", "signals") for model in models]
+    found = {}
+    for stage in ("signals", *stages):
+        root = job / "run" / stage
+        for mark in sorted(root.rglob(checkpoint.MARK)):
+            unit = mark.parent
+            if not unit.name.startswith("."):
+                found[f"{stage}:{unit.relative_to(root).as_posix()}"] = {
+                    path.stem: pl.read_parquet(path) for path in sorted(unit.glob("*.parquet"))
+                }
+    return found
+
+
+def _assert_units_equal(found: dict[str, Any], wanted: dict[str, Any]) -> None:
+    for name, tables in found.items():
+        for table, values in tables.items():
+            assert_frame_equal(values, wanted[name][table], check_exact=True)
+
+
+@pytest.fixture(scope="module")
+def tuned(tmp_path_factory: pytest.TempPathFactory) -> Done:
+    """Every model on three formation months, in one process."""
+    job = _job(tmp_path_factory.mktemp("tuned"))
+    assert _run_models(job) == 0
+    return _done(job)
+
+
+def test_C50_every_model_and_protocol_signals_every_eligible_bond(tuned: Done) -> None:
+    where = {"listing_dir": tuned.results, "job_dir": tuned.job}
+    bonds = tuned.signals(months=MONTHS).select("cusip", "month")
+    assert_frame_equal(
+        bonds,
+        _bonds()
+        .filter("eligible", pl.col("month").is_in(MONTHS))
+        .select("cusip", "month")
+        .sort("cusip", "month"),
+    )
+    for model in TUNED:
+        for protocol in PROTOCOLS:
+            found = run_signals.load_signals(model, protocol, "development", months=MONTHS, **where)
+            assert_frame_equal(found.select("cusip", "month"), bonds)
+            assert found["signal"].is_finite().all()
+
+    fit = pl.read_csv(tuned.results / "fit.csv")
+    arms = [("l0", "month"), *((m, p) for m in TUNED for p in PROTOCOLS)]
+    assert fit.select("arm", "protocol").unique(maintain_order=True).rows() == arms
+    assert fit.group_by("arm", "protocol").agg(pl.col("rows").sum())["rows"].n_unique() == 1
+
+    listing = tuned.listing()
+    signals = {f"{m}/{p}": f"signals-{m}" for m in TUNED for p in PROTOCOLS}
+    assert listing["signals"] == {"l0/month": "signals", **signals}
+    assert listing["trials"] == {model: f"tune-{model}" for model in TUNED}
+    assert set(listing["stages"]) == {"inputs", "signals", *signals.values()} | set(
+        listing["trials"].values()
+    )
+    for name, entry in listing["stages"].items():
+        assert entry["root"] == f"t18a/{COMMIT}/run/{name}"
+    assert str(tuned.job) not in (tuned.results / "signals.json").read_text()
+    # January and July 2007 and January 2008, in each universe.
+    for model in TUNED:
+        assert len(list((tuned.job / "run" / f"tune-{model}").rglob(checkpoint.MARK))) == 3 * 2 * 3
+
+
+@pytest.mark.parametrize("model", TUNED)
+def test_every_unit_is_what_the_same_fit_gives_on_inputs_held_in_memory(
+    model: common.ModelName, tuned: Done, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With and without the shared, memory-mapped copy; with the settings chosen by hand."""
+    monkeypatch.setenv("CVML_THREADS", "1")
+    monkeypatch.setattr(xgb, "SPACE", SMALL_TREES)
+    monkeypatch.setattr(mlp, "SPACE", SMALL_NET)
+    bonds, ranks = _bonds(), build.linear_inputs(_features())
+    keys = bonds.select(tune.KEY_COLUMNS)
+    y = common.target(bonds).to_numpy()
+    X = {
+        "l1": lambda: linear.l1_design(ranks),
+        "m1": lambda: build.tree_inputs(_features()).to_numpy(),
+        "m2": lambda: mlp.design(ranks),
+    }[model]()
+    stored = _stage_units(tuned.job)
+    key = checkpoint.Key(**tuned.listing()["stages"][f"tune-{model}"]["key"])
+
+    def slope(universe: str, date: int) -> float | None:
+        if model != "m2":
+            return None
+        study = tune.Study("l1", "l1", universe, date)
+        root = tuned.job / "run" / "tune-l1"
+        best = tune.load_trials(study, key, root, SHORT).sort("loss", "trial").row(0, named=True)
+        return CONFIG.models.huber_k * 1.4826 * best["median_abs_residual"]
+
+    # A trial of every study.
+    studies = [
+        dataclasses.replace(study, huber_slope=slope(study.universe, study.month), device="cpu")
+        for study in run_signals.studies(model, "development", SHORT, MONTHS)
+    ]
+    units = [Unit(study.unit_name(i), key) for study in studies for i in range(3)]
+    tune.tune(studies, lambda study: (keys, X, y), units, tmp_path, tmp_path, SHORT)
+    for unit in units:
+        trial = checkpoint.load_unit(tmp_path / unit.name, key)
+        _assert_units_equal({f"tune-{model}:{unit.name}": trial}, stored)
+
+    month = keys["month"].to_numpy()
+    for protocol, universe, formation in [
+        ("a", "ig", MONTHS[0]),
+        ("a", "hy", MONTHS[2]),
+        ("b", "ig", MONTHS[2]),
+        ("b", "hy", MONTHS[0]),
+    ]:
+        date = common.retuning_date(formation, protocol, CONFIG)  # type: ignore[arg-type]
+        study = tune.Study(model, model, universe, date)
+        trials = tune.load_trials(study, key, tuned.job / "run" / f"tune-{model}", SHORT)
+        settings = tune.chosen(trials, model)[0]
+        rows = common.in_play(keys, universe)
+        text = run_signals.month_text(formation)
+        if protocol == "a":
+            year = [
+                m
+                for m in run_signals.formation_months("development")
+                if (m - 1) // 12 == (formation - 1) // 12
+            ]
+            splits = list(protocol_a(keys, rows, year, CONFIG))
+            seed_text = f"a/{universe}/{text[:4]}"
+        else:
+            splits = list(protocol_b(keys, rows, [formation], CONFIG))
+            seed_text = f"b/{universe}/{text}"
+        direct = common.fit_splits(
+            model,
+            X,
+            y,
+            splits,
+            settings,
+            unit=seed_text,
+            base_seed=CONFIG.base_seed,
+            loss="huber" if model == "m2" else "squared",
+            huber_slope=slope(universe, date),
+            seeds=2 if model == "m2" else 1,
+            device="cpu",
+        )
+        direct = direct.filter(pl.Series(month[direct["row"].to_numpy()] == formation))
+        unit = stored[f"signals-{model}:{model}/{protocol}/{universe}/{text}"]
+        direct = direct.sort("row", "assignment", "seed")
+        assert_frame_equal(
+            unit["scores"],
+            direct.select(
+                bonds["cusip"].gather(direct["row"]).alias("cusip"),
+                "assignment",
+                "fold",
+                "seed",
+                "predicted",
+            ),
+            check_exact=True,
+        )
+        # Every bond once per assignment and seed, and the signal is what is left of y.
+        each = {"a": 1, "b": 5}[protocol] * (2 if model == "m2" else 1)
+        now = np.flatnonzero(rows & (month == formation))
+        assert unit["scores"].height == each * now.size
+        mean = direct.group_by("row").agg(pl.col("predicted").mean()).sort("row")
+        assert_frame_equal(
+            unit["signal"],
+            pl.DataFrame(
+                {
+                    "cusip": bonds["cusip"].gather(now),
+                    "month": pl.Series([formation] * now.size, dtype=pl.Int64),
+                    "signal": y[now] - mean["predicted"].to_numpy(),
+                }
+            ),
+            abs_tol=1e-12,
+            rel_tol=0,
+        )
+
+
+def test_a_pool_gives_the_same_units_with_one_thread_per_library(
+    tuned: Done, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in THREADS:
+        monkeypatch.setenv(name, "7")
+    job = _job(tmp_path)
+    assert _run_models(job, how="pools", threads=2) == 0
+    seen = {path.name: path.read_text() for path in (job / "marker").parent.glob("marker.*")}
+    pooled = [f"{kind}-{model}" for kind in ("tune", "signals") for model in ("l1", "m1")]
+    assert seen == {f"marker.{stage}": "1 1 1" for stage in pooled}
+    found, wanted = _stage_units(job), _stage_units(tuned.job)
+    assert found.keys() == wanted.keys()
+    _assert_units_equal(found, wanted)
+
+
+def test_C97_a_month_computed_alone_is_what_it_is_in_a_longer_run(
+    tuned: Done, tmp_path: Path
+) -> None:
+    """Under protocol A too: the fit is that of the year, whatever months are asked for."""
+    job = _job(tmp_path)
+    assert _run_models(job, [MONTHS[2]]) == 0
+    found = _stage_units(job)
+    assert len([name for name in found if "/a/" in name]) == 2 * len(TUNED)
+    _assert_units_equal(found, _stage_units(tuned.job))
+
+
+# --- C49 and C74: kill and resume the tuned models ------------------------------
+
+
+@cache
+def _unbroken(models: tuple[common.ModelName, ...]) -> tuple[dict[str, Any], str, str]:
+    with tempfile.TemporaryDirectory() as folder:
+        job = _job(Path(folder))
+        assert _run_models(job, MONTHS[:1], models) == 0
+        results = job / "results" / "dev"
+        return (
+            _stage_units(job, models),
+            (results / "fit.csv").read_text(),
+            (results / "signals.json").read_text(),
+        )
+
+
+def _stopped_and_resumed(
+    mode: str, stage: str, after: int, models: tuple[common.ModelName, ...]
+) -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        job = _job(Path(folder))
+        how = f"{mode}@{stage}@{after}"
+        assert _run_models(job, MONTHS[:1], models, how) == (1 if mode == "fail" else 0)
+        assert (job / "marker").exists()
+        # A killed write leaves a folder that is not the unit, and is never read.
+        left = list((job / "run" / stage).rglob(".tmp-*"))
+        assert bool(left) == (mode != "fail")
+        assert any(list(folder.glob("*.parquet")) for folder in left) == (mode == "half")
+        if mode == "fail":
+            assert _run_models(job, MONTHS[:1], models) == 0
+        units, fit, listing = _unbroken(models)
+        found = _stage_units(job, models)
+        assert found.keys() == units.keys()
+        _assert_units_equal(found, units)
+        assert (job / "results" / "dev" / "fit.csv").read_text() == fit
+        assert (job / "results" / "dev" / "signals.json").read_text() == listing
+
+
+@settings(max_examples=10, deadline=None, derandomize=True)
+@given(
+    mode=st.sampled_from(["kill", "half", "fail"]),
+    stage=st.sampled_from(["tune-l1", "signals-l1"]),
+    after=st.integers(0, 3),  # the fits stage has 4 units, a study 3 trials
+)
+def test_C49_C74_wherever_a_worker_of_a_model_stops_the_result_is_the_same(
+    mode: str, stage: str, after: int
+) -> None:
+    _stopped_and_resumed(mode, stage, after, ("l1",))
+
+
+@pytest.mark.parametrize("mode", ["kill", "half"])
+@pytest.mark.parametrize("model", TUNED[1:])
+@pytest.mark.parametrize("kind", ["tune", "signals"])
+def test_C49_C74_a_killed_worker_of_the_trees_or_the_net_is_replaced(
+    kind: str, model: common.ModelName, mode: str
+) -> None:
+    _stopped_and_resumed(mode, f"{kind}-{model}", 1, ("l1", model))
+
+
+def test_an_interrupted_run_ends_the_stage_beside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    command = list(_worker("sleep", 0, pid_file))
+    key = checkpoint.Key(COMMIT, "s", "i", "f")
+    beside = run_signals._Call("beside", [Unit("u", key)], command, tmp_path / "beside")
+
+    def interrupted(*args: Any, **options: Any) -> int:
+        while not (pid_file.exists() and pid_file.read_text()):
+            time.sleep(0.05)
+        raise KeyboardInterrupt
+
+    # Only this process: the one beside imports the module anew.
+    monkeypatch.setattr(run_signals, "supervise", interrupted)
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        run_signals._together([beside], [beside])
+    assert time.monotonic() - started < 60  # it did not wait out the worker's sleep
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
+
+
+def test_a_stage_that_fails_beside_another_fails_the_run(tmp_path: Path) -> None:
+    command = [sys.executable, "-c", "raise SystemExit(3)"]
+    key = checkpoint.Key(COMMIT, "s", "i", "f")
+    beside = run_signals._Call("beside", [Unit("u", key)], command, tmp_path / "beside")
+    assert run_signals._together([], [beside]) == 1
+
+
 # --- the units of the other models -------------------------------------------
 
 
@@ -491,6 +838,11 @@ def test_the_units_of_every_model_for_both_periods(monkeypatch: pytest.MonkeyPat
                 for month in development
             ]
             assert len(run_signals.signal_units(model, protocol, "holdout")) == 2 * 83
+
+    # Some months only need the dates of those months: January for A, July for B.
+    some = run_signals.studies("l1", "development", months=[Month(2018, 11).index])
+    assert [run_signals.month_text(s.month) for s in some] == ["2018-01", "2018-07"] * 2
+    assert len(run_signals.tuning_units("m1", "development", months=[FIRST])) == 2 * 2 * 100
 
     assert run_signals.signal_units("l0", "b", "development")[0] == "l0/month/ig/2007-12"
     assert run_signals.signal_units("l0", "month", "holdout")[-1] == "l0/month/hy/2025-10"
@@ -688,6 +1040,41 @@ def test_C49_resume_with_something_changed_is_refused(
     assert before == {p: p.stat().st_mtime_ns for p in before}
 
 
+def _stopping(mode: str, stage: str, after: int, marker: Path) -> None:
+    """Die, or fail, at the ``after``-th unit of ``stage``: before it, or in the middle."""
+    write, units = checkpoint._write_table, [0]
+
+    def write_table(folder: Path, name: str, table: pl.DataFrame) -> Any:
+        first = stage in folder.parts and name in ("trial", "scores")
+        here = first and units[0] == after and not marker.exists()
+        units[0] += first
+        if here and mode != "half":
+            marker.touch()
+            if mode == "kill":
+                os.kill(os.getpid(), signal.SIGKILL)
+            raise RuntimeError("planted failure")
+        written = write(folder, name, table)
+        if here:  # one of the two tables is on the disk
+            marker.touch()
+            os.kill(os.getpid(), signal.SIGKILL)
+        return written
+
+    checkpoint._write_table = write_table
+
+
+def _noting_pools(marker: Path, spec: str) -> None:
+    """Note the thread variables as they are when a pool is started."""
+    stage = json.loads(spec)
+
+    def noting(function: Any, items: Any, processes: int) -> Any:
+        kind = {"tune": "tune", "fits": "signals"}[stage["stage"]]
+        seen = " ".join(str(os.environ.get(name)) for name in THREADS)
+        marker.with_name(f"{marker.name}.{kind}-{stage['model']}").write_text(seen)
+        return pool_map(function, items, processes)
+
+    run_signals.pool_map = tune.pool_map = noting
+
+
 if __name__ == "__main__":
     how, after, marker = sys.argv[1], int(sys.argv[2]), Path(sys.argv[3])
     written: list[Path] = []
@@ -706,5 +1093,14 @@ if __name__ == "__main__":
         written.append(folder)
         write(folder, key, tables)
 
-    run_signals.write_unit = write_some
+    if how == "sleep":
+        marker.write_text(str(os.getpid()))
+        time.sleep(600)
+    elif how == "pools":
+        _noting_pools(marker, sys.argv[5])
+    elif "@" in how:
+        mode, stage, number = how.split("@")
+        _stopping(mode, stage, int(number), marker)
+    elif how != "none":
+        run_signals.write_unit = write_some
     sys.exit(run_signals.main(sys.argv[4:]))
