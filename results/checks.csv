@@ -1,0 +1,7 @@
+name,value,made_by
+c45_hy_bonds_min,64,tests/test_fill_numbers.py::test_c45_hy_bonds_a_month
+c45_hy_bonds_max,89,tests/test_fill_numbers.py::test_c45_hy_bonds_a_month
+c45_hy_bonds_min_four_times,317,tests/test_fill_numbers.py::test_c45_hy_bonds_a_month
+c45_hy_bonds_max_four_times,422,tests/test_fill_numbers.py::test_c45_hy_bonds_a_month
+long_only_forced_sales_ig,0.08689061,tests/realdata/test_longonly_real.py::test_C58_C59_every_limit_every_development_month[cs]
+long_only_forced_sales_hy,0.10095489,tests/realdata/test_longonly_real.py::test_C58_C59_every_limit_every_development_month[cs]
