@@ -9,10 +9,11 @@ A placeholder names a CSV file, a row, a column and a format:
 
 * file: from the top of the repository.
 * row: ``column=value`` conditions, separated by commas, compared as text. Exactly one
-  row must fit them all.
+  row must fit them all. A value may hold commas: only one before ``column=`` separates.
 * column: the column of that row to put in.
 * format: a Python format for the number, such as ``.2f``, ``,.0f`` or ``.1%``; ``s``
-  puts the text of the cell in as it is.
+  puts the text of the cell in as it is. An empty cell can not be filled in, nor can
+  ``nan`` or ``inf`` as a number.
 
 A TEXT named README.md is written only between ``<!-- numbers:start -->`` and
 ``<!-- numbers:end -->``; the rest of it is left alone.
@@ -25,6 +26,7 @@ address, or that number a list are not numbers.
 
 import argparse
 import csv
+import math
 import re
 import sys
 from collections.abc import Sequence
@@ -73,7 +75,7 @@ def _value(placeholder: str, root: Path) -> str:
         raise ValueError("needs file; row; column; format")
     file, row, column, spec = fields
     wanted = {}
-    for condition in row.split(","):
+    for condition in re.split(r",(?=\s*\w+\s*=)", row):
         name, separator, value = condition.partition("=")
         if not separator:
             raise ValueError(f"row condition {condition.strip()!r} is not column=value")
@@ -94,7 +96,12 @@ def _value(placeholder: str, root: Path) -> str:
     cell = fit[0][column]
     if not cell:
         raise ValueError(f"the cell of {column!r} is empty")
-    return format(cell if spec.endswith("s") else float(cell), spec)
+    if spec.endswith("s"):
+        return format(cell, spec)
+    number = float(cell)
+    if not math.isfinite(number):
+        raise ValueError(f"the cell of {column!r} is {cell}, not a finite number")
+    return format(number, spec)
 
 
 def _line(text: str, position: int) -> int:

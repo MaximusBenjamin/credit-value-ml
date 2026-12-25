@@ -81,6 +81,27 @@ def test_a_placeholder_that_can_not_be_filled_fails_and_writes_nothing(
     assert not (root / "out.md").exists()
 
 
+def test_a_value_with_a_comma_can_be_named(root: Path) -> None:
+    value = "hindsight (bound, not usable in practice)"
+    (root / "adapting.csv").write_text(f'of,universe,loss\n"{value}",ig,0.5\nfixed,ig,0.7\n')
+    template = f"Loss {{{{adapting.csv; of={value}, universe=ig; loss; .2f}}}}\n"
+    assert _run(root, template) == 0
+    assert (root / "out.md").read_text() == "Loss 0.50\n"
+
+
+@pytest.mark.parametrize("cell", ["nan", "NaN", "inf", "-inf"])
+def test_a_cell_that_is_no_finite_number_is_not_written_as_one(
+    root: Path, capsys: pytest.CaptureFixture[str], cell: str
+) -> None:
+    (root / "edge.csv").write_text(f"name,edge\nsmallest,{cell}\n")
+    assert _run(root, "{{edge.csv; name=smallest; edge; .2f}}\n") == 1
+    assert "not a finite number" in capsys.readouterr().err
+    assert not (root / "out.md").exists()
+    # As text it can still be put in.
+    assert _run(root, "{{edge.csv; name=smallest; edge; s}}\n") == 0
+    assert (root / "out.md").read_text() == f"{cell}\n"
+
+
 def test_check_fails_when_the_text_is_out_of_date(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
