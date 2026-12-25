@@ -1,5 +1,101 @@
 # credit-value-ml
 
-Fair-value modelling of US corporate bond spreads with machine learning, built only on public data.
+Does machine learning judge the value of US corporate bonds better than a linear model? A study on
+public data only.
 
-Status: planning.
+## The question
+
+With identical bonds, inputs and information dates, does a flexible model of the fair credit spread
+give a better value signal than a linear one, after measured trading costs and in a portfolio one
+could hold?
+
+Further questions, on a long-only portfolio, carry, risk control, missing accounts, retuning, the
+training window and predicting spread quintiles, never change that verdict.
+
+## The method in short
+
+- **Data.** US corporate bonds by month, August 2002 to November 2025, with the equity and account
+  signals of their issuers. Investment grade (IG) and high yield (HY) are studied separately.
+- **Fair spread.** A model explains each bond's spread from its terms, its risk and its issuer. No
+  price, yield, spread or duration is an input. A bond that pays more than the model says is cheap.
+- **Models.** Ridge regression with splines is the linear opponent; gradient-boosted trees
+  (XGBoost) are the main flexible model. A small neural net and a classic least-squares fit are
+  shown beside them.
+- **Same information.** The model that scores a bond is fitted on other issuers, over the last 12
+  months. Ridge, XGBoost and the net are tuned alike, every half year, from earlier months and never
+  from a return.
+- **Portfolio.** Every month, long the cheapest fifth and short the dearest, weighted by market
+  value and neutral to duration-times-spread. Returns are over duration-matched Treasuries, less
+  half the measured bid-ask spread on each trade.
+- **The one number.** The yearly Sharpe ratio of the XGBoost portfolio minus that of the ridge
+  portfolio, both after costs, per universe. So the two are compared at equal risk.
+- **Periods.** 2008 to 2018 is for development. 2019 to 2025 is the holdout, which the code keeps
+  locked until it is opened once. It is closed to tuning but not blind: how credit markets behaved
+  in those years is widely known.
+
+"Machine learning adds value" is said of a universe only if all of these hold, fixed before any
+result:
+
+1. The gap in Sharpe ratio is positive and significant at 5% in the development period, corrected
+   for testing two universes.
+2. The flexible portfolio itself earns more than zero after costs.
+3. The gap is not just carry: it is also there in the part of the return from spread changes and
+   defaults.
+4. It is not just exposure to the credit market or to a plain carry factor.
+5. It is positive in the holdout.
+6. It is positive when each return starts from a price of the next month, when every signal was
+   known.
+
+If not, the study says either that the gain is carry or market risk, or that it detected no edge,
+and then gives the interval and the smallest edge the sample could have detected. Only an
+investment-grade flag is public, so nothing here is a claim about value within a rating notch.
+
+## Results
+
+<!-- numbers:start -->
+The results are not there yet.
+<!-- numbers:end -->
+
+## Run the example
+
+A small run of the same path on made-up data. It needs [uv](https://docs.astral.sh/uv/), and no
+download of data, no GPU and no other machine.
+
+```sh
+uv sync
+uv run python -m cvml.demo
+```
+
+It builds an artificial panel, fits the linear and the tree model with fixed settings, sorts, takes
+off costs and prints the gap in Sharpe ratio with its interval. It took about a minute and a half on
+a 14-core Mac. **The data are invented, so the numbers say nothing about real bonds.**
+
+## Get the data
+
+No data file is in this repository. This downloads the pinned public files, about 5.6 GB, into
+`data/raw/` and checks each against its hash:
+
+```sh
+uv run python -m cvml.data.manifest fetch
+```
+
+The files and their columns are described in [docs/DATA.md](docs/DATA.md). The full study needs a
+Linux machine with an NVIDIA GPU and about 44 GB of memory, and takes days. Which module does what,
+and in which order a result is made, is in [docs/README.md](docs/README.md).
+
+## Sources and citations
+
+| Source | Used for | Terms |
+|---|---|---|
+| [Open Source Bond Asset Pricing](https://openbondassetpricing.com), Hugging Face [`OpenBondAssetPricing/CorporateBonds`](https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds), commit `a287eef0d09d12bd37d9d176fb9e39d6389b6e8a` | all bond data | data [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), code MIT |
+| [Open Source Asset Pricing](https://www.openassetpricing.com), Hugging Face [`OpenSourceAP/CrossSection`](https://huggingface.co/datasets/OpenSourceAP/CrossSection), commit `ad1dfba5a6d80c4ce53ce6b8127f5a949dda1e40` | stock signals | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+- Dickerson, A., Robotti, C., & Rossetti, G. (2026). The Corporate Bond Factor Replication Crisis.
+  Working paper.
+- Chen, A. Y., & Zimmermann, T. (2022). Open Source Cross-Sectional Asset Pricing. *Critical
+  Finance Review* 11(2), 207-264.
+
+The test that decides the study is the equal-weighted cosine test of Lazarus, Lewis, Stock and
+Watson (2018), *Journal of Business & Economic Statistics* 36(4).
+
+No licence has been chosen for the code of this repository yet.
