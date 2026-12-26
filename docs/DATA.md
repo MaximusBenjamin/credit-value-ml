@@ -83,7 +83,7 @@ One row per `cusip` and `date`.
 | `call`, `144a` | 1 if callable; 1 if a Rule 144A bond |
 | `ff17num` | industry, Fama-French 17 groups; 16 is financials |
 | `spd_rel` | relative bid-ask spread from dealer prices |
-| `dvol`, `rvol` | the publisher's volatility signals |
+| `dvol`, `rvol` | the bond's volatility **in the row's own month**, inputs of the models. The publisher makes both from daily bond returns within the month, without the bond's last trading day: the standard deviation, and the square root of the sum of squares |
 | `val_hz`, `val_ipr` and their `_dts` forms | the publisher's value signals: benchmarks here, never inputs |
 | `lib`, `libd` | look one month ahead: never an input |
 
