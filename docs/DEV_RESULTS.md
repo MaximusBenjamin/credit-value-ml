@@ -72,7 +72,11 @@ number of checks.
 - L0 has a higher Sharpe ratio after costs than M1 in both universes, though neither gap is
   significant. **The HY result is about XGBoost against this ridge model, not about machine learning
   against linear models in general.** A weak L1 may explain much of it.
-- The other flexible model does not confirm it. M2 shows no gain in HY and is worse than L1 in IG.
+- Parts of the period and returns before costs differ. In IG from 2010 to 2018, L0 is significantly
+  ahead after costs, by 1.04 over M1 (p = 0.0005) and by 1.15 over L1 (p = 0.004). Before costs, M1
+  is significantly ahead of L0 in IG (+0.47, p = 0.006).
+- The other flexible model does not confirm it. After costs, M2 shows no gain in HY and is worse than
+  L1 in IG. Before costs its gap over L1 in HY is +0.30 (p = 0.0497).
 - M1 reads the inputs as they are, while L1 and M2 read ranks. The gap therefore mixes flexibility
   with the form of the inputs.
 - L0 is not a like-for-like opponent: it is fitted within the month on the bonds it scores. The
@@ -87,13 +91,20 @@ number of checks.
 | Gap in yearly return before costs | +0.5% (p = 0.09) | +2.8% (p = 0.15) |
 | Gap in yearly return after costs | +0.2% (p = 0.52) | +2.5% (p = 0.15) |
 
+- **In HY the gap in Sharpe ratio grows after costs while the return gap shrinks.** M1 pays more in
+  costs than L1 (6.7% against 6.4% a year) but less for each unit of risk (costs divided by
+  volatility after costs: 1.24 against 1.40). Its volatility also falls more once costs are taken
+  off, from 6.4% to 5.4% against 4.9% to 4.6%, mostly because its costs move more with its return
+  before costs (correlation 0.62 against 0.37).
 - **All 20 portfolios lose money after costs**, between 0.5% and 6.0% a year. For the four models on
   all bonds, costs take 5.3% to 6.9% a year.
 - **In IG, costs erase the gain of M1.** Its Sharpe ratio is clearly higher before costs and no
   higher after them.
 - **Sharpe ratios below zero rank badly**, because more risk then makes the ratio look better. In
   IG, M1 loses less money than L1 and still has the lower Sharpe ratio. `after_the_fact.csv`
-  therefore gives the return gap beside every gap in Sharpe ratio.
+  therefore gives the return gap beside every gap in Sharpe ratio. Both HY ratios are below zero
+  too (-0.21 for M1, -0.80 for L1). There M1 also loses less money than L1, so the ratio and the
+  return rank the two alike.
 - **The cost of borrowing bonds to sell them short is not included.** Real returns would be lower
   still. How that would change the gaps is unknown.
 - **HY looks cheaper to trade than IG** in 23 of the 24 years of
