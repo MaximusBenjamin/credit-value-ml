@@ -416,6 +416,16 @@ def test_every_repeat_of_the_primary_comparison_by_hand(
     assert row["verdict"] is None
 
 
+CONDITIONS = (
+    "significant_gap",
+    "profitable_after_costs",
+    "not_just_carry",
+    "not_just_exposure",
+    "positive_in_holdout",
+    "positive_next_month",
+)
+
+
 def test_the_verdict_and_its_conditions_by_hand() -> None:
     result = _result()
     primary = result.comparison.filter(
@@ -438,6 +448,13 @@ def test_the_verdict_and_its_conditions_by_hand() -> None:
         assert row["not_just_exposure"] == (row["intercept"] > 0)
         assert row["positive_in_holdout"] is None
         assert row["positive_next_month"] == (next_month["difference"] > 0)
+        failed = [name for name in CONDITIONS if row[name] is False]
+        assert row["failed_conditions"] == ("; ".join(failed) or None)
+        # Without one of these the rule gives this verdict for any holdout.
+        needed = ("significant_gap", "profitable_after_costs", "positive_next_month")
+        open_still = all(row[name] for name in needed)
+        expected = None if open_still else "No detectable edge"
+        assert row["verdict_whatever_the_holdout"] == expected
         assert result.evidence[universe].development.difference == row["difference"]
     # Planted mispricing, seen with less noise by M1: the gap has the right sign.
     assert all(row["difference"] > 0 for row in rows.values())
@@ -748,9 +765,11 @@ def test_main_in_the_holdout_judges_with_both_periods(
         for condition, holds in judged[universe].conditions.items():
             assert row[condition.name.lower()] == holds, condition
         assert row["positive_in_holdout"] is False
+        assert "positive_in_holdout" in row["failed_conditions"].split("; ")
         assert row["significant_gap"] is True  # of the development period
     # Everything but the verdict is that of the holdout months.
-    others = ["verdict", "p_value_holm", *(c.name.lower() for c in judged["ig"].conditions)]
+    others = ["verdict", "p_value_holm", *CONDITIONS]
+    others += ["failed_conditions", "verdict_whatever_the_holdout"]
     rounded = tmp_path / "comparison-holdout.csv"
     after.comparison.write_csv(rounded, float_precision=10)
     expected = pl.read_csv(rounded, infer_schema_length=None)

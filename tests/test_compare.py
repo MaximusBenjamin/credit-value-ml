@@ -679,6 +679,15 @@ def test_C82_without_holdout_the_verdict_is_pending(holds: tuple[bool, ...]) -> 
     assert found.failed == tuple(c for c in development if not holds[c - 1])
 
 
+@pytest.mark.parametrize("holds", list(itertools.product([True, False], repeat=6)))
+def test_a_verdict_is_settled_only_when_no_holdout_could_change_it(holds: tuple[bool, ...]) -> None:
+    either = {_plan_rule((*holds[:4], holdout, holds[5])) for holdout in (True, False)}
+    expected = either.pop() if len(either) == 1 else None
+    universe = _stated_evidence(holds)
+    assert _judge(universe).settled == expected
+    assert _judge(replace(universe, holdout=None)).settled == expected
+
+
 def test_C82_condition_3_needs_both_signs_with_and_without_the_unexplained_part() -> None:
     base = _stated_evidence((True,) * 6)
     for spread, default, unexplained, holds in (

@@ -9,8 +9,11 @@ Duration is not an input. The published modified duration is calculated at the
 bond's own current yield, so together with maturity it gives away the spread to
 a model that can learn their interaction.
 
-A return may enter only through ``vol12``, with a lag of at least one month: the
-return of a row's own month ends after its signal day.
+A return of the panel may enter only through ``vol12``, with a lag of at least one
+month: the return of a row's own month ends after its signal day. ``dvol`` and
+``rvol`` are dated the row's own month and are made from the bond's daily returns
+within it. They say how much its price moved, not in which direction, and the
+publisher leaves out the bond's last trading day of the month.
 """
 
 from collections.abc import Iterable, Sequence
@@ -146,7 +149,8 @@ REGISTRY: tuple[Input, ...] = (
     Input("log_fce_val", "panel", ("fce_val",), "log"),
     *_bond("call", "144a", "spc_rat", "mdc_rat"),
     Input("ff17num", "panel", ("ff17num",), categorical=True),
-    # Bond risk. A row's return ends after its signal day, so vol12 stops one month earlier.
+    # Bond risk. dvol and rvol are the publisher's, from daily returns of the row's own month.
+    # A row's return ends after its signal day, so vol12 stops one month earlier.
     *_bond("dvol", "rvol"),
     Input("vol12", "panel", ("ret_vw", "tret"), "vol12", lag=1),
     # Equity risk.

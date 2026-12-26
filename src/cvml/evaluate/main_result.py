@@ -114,6 +114,7 @@ _COMPARISON = {
     "verdict": pl.String,
     "p_value_holm": pl.Float64,
     **dict.fromkeys(_CONDITIONS, pl.Boolean),
+    **dict.fromkeys(("failed_conditions", "verdict_whatever_the_holdout"), pl.String),
 }
 
 _log = logging.getLogger(__name__)
@@ -143,8 +144,13 @@ class MainResult:
     and repeats it with each month scaled by the volatility of the
     :data:`TRAILING_MONTHS` before it. The other settings of :data:`SETTINGS`
     repeat the primary comparison, with ``ranked_bond_months`` of the set left to
-    sort. The row of the primary comparison on ``all`` holds the verdict and the
-    conditions it rests on.
+    sort. The row of the primary comparison on ``all`` holds the verdict, the
+    conditions it rests on and the names of those that fail.
+    ``verdict_whatever_the_holdout`` is filled when the holdout cannot change the
+    verdict. ``not_just_exposure`` asks for the sign of ``intercept`` only: read it
+    with ``intercept_ci_low`` and ``intercept_ci_high``.
+    ``smallest_detectable_edge`` is null when the sample cannot promise the power
+    of the settings file for any gap.
 
     ``monthly``: every portfolio of ``main``, month by month of the return.
 
@@ -246,12 +252,7 @@ def main_result(
                         **_trailing(a, b, config),
                     }
                 if bonds == "all" and pair == PRIMARY:
-                    judged = verdicts[universe]
-                    row |= {
-                        "verdict": str(judged.verdict),
-                        "p_value_holm": judged.adjusted_p_value,
-                        **{c.name.lower(): holds for c, holds in judged.conditions.items()},
-                    }
+                    row |= _judged(verdicts[universe])
                 comparison.append(row)
 
         for setting in SETTINGS[1:]:
@@ -483,6 +484,17 @@ def _evidence(
     return compare.UniverseEvidence(development, split, adjusted, next_month)
 
 
+def _judged(judged: compare.UniverseVerdict) -> dict[str, object]:
+    """The columns of the verdict and the conditions it rests on."""
+    return {
+        "verdict": str(judged.verdict),
+        "p_value_holm": judged.adjusted_p_value,
+        **{c.name.lower(): holds for c, holds in judged.conditions.items()},
+        "failed_conditions": "; ".join(c.name.lower() for c in judged.failed) or None,
+        "verdict_whatever_the_holdout": judged.settled and str(judged.settled),
+    }
+
+
 def _sharpe_gap(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> compare.SharpeDifference:
     """:func:`cvml.evaluate.compare.sharpe_difference`, also for one series twice.
 
@@ -635,10 +647,7 @@ def _with_holdout(
     rows = comparison.to_dicts()
     for row in rows:
         if row["verdict"] is not None:  # the primary comparison on ``all``
-            judged = verdicts[row["universe"]]
-            row["verdict"] = str(judged.verdict)
-            row["p_value_holm"] = judged.adjusted_p_value
-            row |= {c.name.lower(): holds for c, holds in judged.conditions.items()}
+            row |= _judged(verdicts[row["universe"]])
     return pl.DataFrame(rows, schema=comparison.schema)
 
 

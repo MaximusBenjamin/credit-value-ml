@@ -155,6 +155,15 @@ class UniverseVerdict:
     def failed(self) -> tuple[Condition, ...]:
         return tuple(condition for condition, holds in self.conditions.items() if not holds)
 
+    @property
+    def settled(self) -> Verdict | None:
+        """The verdict that the rule gives whatever the holdout shows, or ``None``."""
+        positive, negative = (
+            _outcome({**self.conditions, Condition.POSITIVE_IN_HOLDOUT: holds})
+            for holds in (True, False)
+        )
+        return positive if positive == negative else None
+
 
 def sharpe_difference(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> SharpeDifference:
     """Yearly Sharpe ratio of ``a`` minus that of ``b``, on net returns.
@@ -272,7 +281,8 @@ def verdict(evidence: Mapping[str, UniverseEvidence], config: Config) -> dict[st
 
     ML adds value when all six hold. It earns more, but as carry or market risk,
     when 1, 2, 5 and 6 hold and 3 or 4 fails. Everything else is no detectable
-    edge. Without holdout data the verdict is pending.
+    edge. Without holdout data the verdict is pending, also when the other
+    conditions already decide it: see :attr:`UniverseVerdict.settled`.
     """
     if len(evidence) != config.decision.universes:
         raise ValueError(f"expected {config.decision.universes} universes, got {len(evidence)}")
@@ -304,16 +314,18 @@ def _judge(universe: UniverseEvidence, p_value: float, significance: float) -> U
         conditions[Condition.POSITIVE_IN_HOLDOUT] = universe.holdout.difference > _ZERO
     conditions[Condition.POSITIVE_NEXT_MONTH] = universe.next_month.difference > _ZERO
 
-    risk = {Condition.NOT_JUST_CARRY, Condition.NOT_JUST_EXPOSURE}
-    if universe.holdout is None:
-        outcome = Verdict.PENDING
-    elif all(conditions.values()):
-        outcome = Verdict.ADDS_VALUE
-    elif all(holds for condition, holds in conditions.items() if condition not in risk):
-        outcome = Verdict.CARRY_OR_MARKET
-    else:
-        outcome = Verdict.NO_EDGE
+    outcome = Verdict.PENDING if universe.holdout is None else _outcome(conditions)
     return UniverseVerdict(verdict=outcome, conditions=conditions, adjusted_p_value=p_value)
+
+
+def _outcome(conditions: Mapping[Condition, bool]) -> Verdict:
+    """The verdict on all six conditions."""
+    risk = {Condition.NOT_JUST_CARRY, Condition.NOT_JUST_EXPOSURE}
+    if all(conditions.values()):
+        return Verdict.ADDS_VALUE
+    if all(holds for condition, holds in conditions.items() if condition not in risk):
+        return Verdict.CARRY_OR_MARKET
+    return Verdict.NO_EDGE
 
 
 def _check_same_series(name: str, universe: UniverseEvidence) -> None:
