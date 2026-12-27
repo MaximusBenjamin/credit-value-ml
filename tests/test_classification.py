@@ -224,9 +224,17 @@ def test_a_tested_gap_wholly_below_zero_says_classes_do_worse() -> None:
     )
 
 
+def _exchange_one(signals: dict[str, pl.DataFrame]) -> None:
+    """M1-huber has as many bond-months as the other arms, one of them another."""
+    spare = signals["m1-huber"][:1]
+    signals.update({arm: table[1:] for arm, table in signals.items()})
+    signals["m1-huber"] = pl.concat([spare, signals["m1-huber"][1:]])
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
+        (_exchange_one, "m1-huber does not cover the same bond-months"),
         (lambda s: s.pop("m2"), "expected the arms"),
         (lambda s: s.update(l1=s["m1"]), "expected the arms"),
         (lambda s: s.update({"m1-huber": s["m1-huber"][1:]}), "m1-huber does not cover"),

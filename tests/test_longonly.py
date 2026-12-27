@@ -477,20 +477,53 @@ def test_C58_a_default_is_sold_after_its_month_as_a_forced_exit() -> None:
     assert lost["portfolio"] == pytest.approx(-0.5 * before)
 
 
+def test_C58_a_forced_sale_pays_its_half_spread() -> None:
+    # Bond 0 defaults in month 4, when its half-spread is 0.01 and every other one 0.002.
+    default = {
+        (0, 4): {"eligible": False, "ret_type": "default_evnt", "ret_vw": -0.5, "spd_rel": 0.02}
+    }
+    panel = _hand(default)
+    result = longonly.long_only(longonly.prepare(panel, FEW), _best_first(panel))
+    sold = result.weights.filter(universe="ig", month=BASE + 5)
+    paid = {
+        cusip: abs(trade) * (0.01 if cusip == "b000" else 0.002)
+        for cusip, trade in sold.select("cusip", "trade").iter_rows()
+    }
+    assert paid["b000"] > 0
+    cost = result.monthly.filter(universe="ig", month=BASE + 5)["cost"][0]
+    assert cost == pytest.approx(sum(paid.values()))
+
+
 def test_C58_the_objective_uses_last_months_cost_and_charges_this_months() -> None:
     def run(changes: dict[tuple[int, int], dict[str, object]]) -> longonly.LongOnly:
         panel = _hand(changes, months=4)
         return longonly.long_only(longonly.prepare(panel, FEW), _best_first(panel))
 
-    plain = run({})
-    dearer = run({(bond, 3): {"spd_rel": 0.008} for bond in range(300)})
     formed_in_3 = pl.col("month") == BASE + 4
-    assert_frame_equal(
-        plain.weights.filter(formed_in_3).select("cusip", "weight"),
-        dearer.weights.filter(formed_in_3).select("cusip", "weight"),
+
+    def traded(result: longonly.LongOnly) -> pl.DataFrame:
+        return result.weights.filter(formed_in_3, universe="ig")
+
+    plain = run({})
+    bought = traded(plain).filter(pl.col("trade") > TOLERANCE)["cusip"].to_list()
+    assert bought
+
+    def dearer(month: int) -> longonly.LongOnly:
+        """The bonds bought in month 3 get a half-spread of 0.75 in ``month``."""
+        return run({(int(cusip[1:]), month): {"spd_rel": 1.5} for cusip in bought})
+
+    now, earlier = dearer(3), dearer(2)
+    columns = ["cusip", "weight"]
+    assert_frame_equal(traded(plain).select(columns), traded(now).select(columns))
+    # The same cost a month earlier is known when trading, and moves the weights.
+    weights = [dict(traded(result).select(columns).iter_rows()) for result in (plain, earlier)]
+    assert max(abs(weights[0][c] - weights[1].get(c, 0.0)) for c in bought) > 0.001
+    cost = now.monthly.filter(formed_in_3, universe="ig")["cost"][0]
+    charged = sum(
+        abs(trade) * (0.75 if cusip in bought else 0.002)
+        for cusip, trade in traded(now).select("cusip", "trade").iter_rows()
     )
-    cost = [r.monthly.filter(universe="ig").filter(formed_in_3)["cost"][0] for r in (plain, dearer)]
-    assert cost[1] == pytest.approx(2 * cost[0]) and cost[0] > 0
+    assert cost == pytest.approx(charged)
 
 
 def test_C58_a_month_without_a_portfolio_restarts_from_the_benchmark() -> None:

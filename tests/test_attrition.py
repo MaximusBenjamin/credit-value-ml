@@ -95,6 +95,7 @@ def _by_hand(folder: Path) -> tuple[pl.DataFrame, Path]:
             )
     gone = {
         "found": {},
+        "found_hy": {"hy": True},
         "returns": {},
         "late": {},
         "never_ig": {},
@@ -124,6 +125,7 @@ def _by_hand(folder: Path) -> tuple[pl.DataFrame, Path]:
         folder,
         *start,
         ("found", _date(JAN + 1, 5), 60.0, 1.0),
+        ("found_hy", _date(JAN + 1, 5), 60.0, 1.0),
         ("returns", _date(JAN + 3), 90.0, 4.0),  # a coupon of 3 was paid in between
         ("late", _date(JAN + 8), 90.0, 4.0),
         ("no_start", _date(JAN + 1), 90.0, 1.0),
@@ -142,6 +144,7 @@ def test_C57_filled_returns_by_hand(tmp_path: Path) -> None:
     outcome = dict(zip(january["cusip"], january["outcome"], strict=True))
     assert outcome == {
         "found": "found",
+        "found_hy": "found",
         "returns": "found",
         "late": "late",
         "never_ig": "never",
@@ -159,6 +162,8 @@ def test_C57_filled_returns_by_hand(tmp_path: Path) -> None:
     one, three = 0.010, 1.010 * 1.020 * 0.990 - 1
     assert total["found"] == pytest.approx((61 - 101) / 100)
     assert excess["found"] == pytest.approx(-0.40 - one)
+    # Priced again in time: its own return, also in HY, not the loss assumed for bonds that are not.
+    assert excess["found_hy"] == pytest.approx(-0.40 - one)
     assert total["returns"] == pytest.approx((94 - 101) / 100)  # without the coupon: -0.10
     assert excess["returns"] == pytest.approx(-0.07 - three)
     for name, assumed in (("never_ig", 0.0), ("never_hy", -0.30), ("never_near", 0.0)):
@@ -201,7 +206,7 @@ def test_C57_counts_of_vanished_bonds_and_of_rows_after_a_default(tmp_path: Path
     # Rows that are not eligible are left out: the four without a duration.
     assert ig == {"found": 2, "late": 1, "never": 2, "no_return": 1, "open_end": 1}
     # "never": never_ig, and "returns" at its row three months on.
-    assert hy == {"never": 4}  # never_hy, never_near, d and e
+    assert hy == {"found": 1, "never": 4}  # found_hy; never_hy, never_near, d and e
 
 
 # --- the comparison repeated ------------------------------------------------------

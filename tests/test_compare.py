@@ -586,23 +586,25 @@ def _stated_evidence(holds: tuple[bool, ...], p_value: float = 0.001) -> Univers
     difference = sign(significant, 0.5)
     spread_change = sign(not_carry)
 
-    def split(total: float, spread: float) -> compare.SharpeParts:
+    def split(total: float, spread: float, costs: float) -> compare.SharpeParts:
         return compare.SharpeParts(
-            carry=total - spread,
+            carry=total - spread - costs,
             spread_change=spread,
             default_missing=0.0,
             unexplained=0.0,
-            costs=0.0,
+            costs=costs,
             total=total,
         )
 
     a_total = sign(profitable, 1.0)
+    # More than a loses after costs: when it is not profitable, only costs make it so.
+    costs = -1.5
     return UniverseEvidence(
         development=_stated(difference, p_value),
         parts=compare.EqualRiskParts(
-            a=split(a_total, 0.0),
-            b=split(a_total - difference, -spread_change),
-            gap=split(difference, spread_change),
+            a=split(a_total, 0.0, costs),
+            b=split(a_total - difference, -spread_change, costs),
+            gap=split(difference, spread_change, 0.0),
         ),
         adjusted=FactorAdjusted(
             difference=difference,

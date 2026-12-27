@@ -455,7 +455,13 @@ def test_the_verdict_and_its_conditions_by_hand() -> None:
         open_still = all(row[name] for name in needed)
         expected = None if open_still else "No detectable edge"
         assert row["verdict_whatever_the_holdout"] == expected
-        assert result.evidence[universe].development.difference == row["difference"]
+        evidence = result.evidence[universe]
+        assert evidence.development.difference == row["difference"]
+        # Otherwise condition 6 could read the ordinary return and nothing would show.
+        assert abs(next_month["difference"] - row["difference"]) > 1e-6
+        assert evidence.next_month.difference == pytest.approx(next_month["difference"])
+        assert evidence.parts.a.total == pytest.approx(m1["sharpe"])
+        assert evidence.adjusted.intercept == pytest.approx(row["intercept"])
     # Planted mispricing, seen with less noise by M1: the gap has the right sign.
     assert all(row["difference"] > 0 for row in rows.values())
     assert any(row["significant_gap"] for row in rows.values())
