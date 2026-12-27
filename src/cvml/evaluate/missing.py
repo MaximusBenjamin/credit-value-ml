@@ -11,6 +11,10 @@
 Each is also shown on the rows that all three score, those of the ``complete``
 arms, so that a difference there comes from the model and not from the universe.
 
+A cell that lacks a portfolio in any return month of the signals, as a small
+industry can, keeps its row and counts but has no Sharpe ratios. It never stops
+the run.
+
 Every number is a measurement with an interval, not a test of significance::
 
     table = compare_missing(load_panel(), signals)  # arm name -> cusip, month, signal
@@ -31,8 +35,8 @@ import polars as pl
 from cvml.config import Config, load_config
 from cvml.data.equity import FINANCIAL_FF17
 from cvml.data.panel import load_panel
-from cvml.evaluate import stats
 from cvml.evaluate.compare import sharpe_difference
+from cvml.evaluate.main_result import return_months, testable
 from cvml.portfolio.sorts import UNIVERSES, backtest, prepare
 from cvml.run_signals import add_period_argument, load_signals, results_dir
 
@@ -72,7 +76,10 @@ _SCHEMA = {
 
 
 def compare_missing(
-    panel: pl.DataFrame, signals: dict[str, pl.DataFrame], config: Config | None = None
+    panel: pl.DataFrame,
+    signals: dict[str, pl.DataFrame],
+    config: Config | None = None,
+    period: str | None = None,
 ) -> pl.DataFrame:
     """M1 minus L1 in yearly net Sharpe ratio, by setting, rows, industry and universe.
 
@@ -81,13 +88,14 @@ def compare_missing(
     (formation month) and ``signal``. A bond-month with a null signal is not
     scored. Raises on a signal without a bond-month in the panel, when the two
     models of a setting score different bond-months, when ``complete`` scores a
-    row that ``all`` does not, or when ``noaccounts`` and ``all`` differ.
+    row that ``all`` does not, or when ``noaccounts`` and ``all`` differ. With
+    ``period``, the return months of the signals must be all of its months.
 
     One row per cell. ``bond_months`` counts the eligible bond-months scored that
     have a return month, and ``bond_months_lost`` those that the ``all`` arms
     score on all rows and this cell does not. ``n_months`` counts the return
-    months with a portfolio. The Sharpe ratios are null when those months have a
-    gap or are too few to test, as a small industry can leave them.
+    months with a portfolio. The Sharpe ratios are null when those are not all the
+    return months of the signals, or are too few to test.
     """
     config = config or load_config()
     book = prepare(panel, config)
@@ -100,6 +108,7 @@ def compare_missing(
     }
     industry = panel.select(pl.col("cusip").cast(pl.String), "month", "ff17num")
     _check_rows(scored, industry)
+    months = return_months(book, scored.values(), period)
     complete_rows = scored[ARMS["complete"][0]].select(_KEYS)
     eligible = book.rows.filter("eligible").select(*_KEYS, "hy")
 
@@ -122,7 +131,7 @@ def compare_missing(
                         "universe": universe,
                         "bond_months": counts[universe],
                         "bond_months_lost": reference[universe] - counts[universe],
-                        **_compare(m1.returns(universe), l1.returns(universe), config),
+                        **_compare(m1.returns(universe), l1.returns(universe), months, config),
                     }
                 )
     return pl.DataFrame(rows, schema=_SCHEMA)
@@ -154,11 +163,12 @@ def _count(eligible: pl.DataFrame, table: pl.DataFrame) -> dict[str, int]:
     }
 
 
-def _compare(m1: pl.DataFrame, l1: pl.DataFrame, config: Config) -> dict[str, object]:
-    """The months of the two portfolios and, when they can be compared, their Sharpe ratios."""
-    months = m1["month"].to_numpy()
-    cell: dict[str, object] = {"n_months": len(months)}
-    if len(months) >= stats.MIN_MONTHS and np.all(np.diff(months) == 1):
+def _compare(
+    m1: pl.DataFrame, l1: pl.DataFrame, months: np.ndarray, config: Config
+) -> dict[str, object]:
+    """The months of the two portfolios and, when they have all, their Sharpe ratios."""
+    cell: dict[str, object] = {"n_months": m1.height}
+    if testable(m1, months):
         gap = sharpe_difference(m1, l1, config)
         cell |= {
             "sharpe_m1": gap.sharpe_a,
@@ -186,7 +196,7 @@ def main(
         for pair in ARMS.values()
         for arm in pair
     }
-    table = compare_missing(load_panel(), signals)
+    table = compare_missing(load_panel(), signals, period=period)
     folder = results_dir(period, job_dir)
     folder.mkdir(parents=True, exist_ok=True)
     table.write_csv(folder / "missing.csv", float_precision=10)

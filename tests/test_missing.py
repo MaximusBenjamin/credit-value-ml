@@ -14,6 +14,7 @@ from cvml.config import load_config
 from cvml.data import calendar
 from cvml.data.equity import ACCOUNT_SIGNALS, FINANCIAL_FF17, load_stock
 from cvml.data.panel import build_panel
+from cvml.evaluate import missing
 from cvml.evaluate.compare import sharpe_difference
 from cvml.evaluate.missing import ARMS, compare_missing
 from cvml.features.build import build_features
@@ -63,6 +64,9 @@ def _world() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
         .filter("eligible")
         .select(*KEYS, "ff17num", "mispricing")
     )
+    # Signals start where the inputs do, as in the study, whose panel begins years
+    # before its first signal: else the complete rows would lack months.
+    rows = rows.filter(pl.col("month") >= complete["month"].min())
     return panel, rows, complete
 
 
@@ -209,3 +213,41 @@ def test_a_signal_outside_the_panel_is_refused() -> None:
         signals[arm] = pl.concat([signals[arm], stray])
     with pytest.raises(ValueError, match="m1: 1 signals have no bond-month"):
         compare_missing(panel, signals, CONFIG)
+
+
+def test_C105_a_cell_short_only_at_the_end_has_no_numbers() -> None:
+    panel, rows, complete = _world()
+    # The last month has no return month: these are the last three that have one.
+    last = rows["month"].unique().sort()[-4:-1]
+    financial = pl.col("ff17num") == FINANCIAL_FF17
+    # Without an industry, a bond leaves its industry's cells and no other.
+    gone = ~pl.col("hy") & financial & pl.col("month").is_in(last.implode())
+    fewer = panel.with_columns(ff17num=pl.when(~gone).then("ff17num"))
+
+    found, whole = compare_missing(fewer, _signals(rows, complete), CONFIG), _table()
+
+    # The financial IG cells on complete rows were empty, and now lose fewer bonds.
+    touched = (pl.col("universe") == "ig") & (pl.col("industry") == "financial")
+    short = touched & (pl.col("evaluated_on") == "all_rows")
+    numbers = ["sharpe_m1", "sharpe_l1", "difference", "ci_low", "ci_high"]
+    before, after = whole.filter(short), found.filter(short)
+    months = rows["month"].n_unique() - 1
+    assert after.height == 2
+    assert set(before["n_months"]) == {months} and set(after["n_months"]) == {months - 3}
+    assert before.select(numbers).null_count().row(0) == (0,) * 5
+    assert after.select(numbers).null_count().row(0) == (2,) * 5
+    assert (after["bond_months"] < before["bond_months"]).all()
+    assert_frame_equal(found.filter(~touched), whole.filter(~touched), rel_tol=0, abs_tol=1e-12)
+
+
+def test_C105_signals_short_of_the_period_write_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    panel, rows, complete = _world()
+    signals = _signals(rows, complete)
+    monkeypatch.setattr(missing, "load_panel", lambda: panel)
+    monkeypatch.setattr(missing, "load_signals", lambda arm, *a, **options: signals[arm])
+
+    with pytest.raises(ValueError, match="41 return months, not the 132 of development"):
+        missing.main([], job_dir=tmp_path)
+    assert list(tmp_path.glob("results/*/*")) == []

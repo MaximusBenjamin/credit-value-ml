@@ -725,13 +725,18 @@ def test_main_writes_the_three_tables_from_the_saved_signals(
     assert logged == ["verdict ig: pending holdout", "verdict hy: pending holdout"]
 
 
-def test_main_in_the_holdout_judges_with_both_periods(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fields = {"commit": "c", "opened_at": "now", "approved_by": "test"}
     record = tmp_path / "record.json"
     record.write_text(json.dumps({**fields, "settings_hash": calendar.settings_hash()}))
     monkeypatch.setattr(calendar, "HOLDOUT_RECORD", record)
+
+
+@pytest.mark.usefixtures("opened")
+def test_main_in_the_holdout_judges_with_both_periods(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("CVML_COMMIT", COMMIT)
     panel = build_panel(_raw()[0])
     signals = {period: _planted(panel, period) for period in FOLDERS}
@@ -810,3 +815,146 @@ def test_main_stops_when_the_raw_files_fail_their_check(monkeypatch: pytest.Monk
     monkeypatch.setattr(main_result, "load_panel", lambda *a: pytest.fail("the panel was read"))
     assert main_result.main([]) == 1
     assert asked == [["verify"]]
+
+
+# --- C105: months with too few bonds -----------------------------------------
+
+
+def _formed(period: str, where: str) -> list[int]:
+    """Three formation months of ``period``: in the middle, the last or the first."""
+    months = run_signals.formation_months(period)
+    return {"middle": months[30:33], "last": months[-3:], "first": months[:3]}[where]
+
+
+@cache
+def _long() -> tuple[pl.DataFrame, sorts.Book, pl.DataFrame, dict[str, pl.DataFrame]]:
+    """The long world with its holdout signals. Only with the holdout opened."""
+    panel = build_panel(_raw()[0])
+    parts = decompose.bond_parts(panel, daily_path=_raw()[1])
+    return panel, sorts.prepare(panel), parts, _planted(panel, "holdout")
+
+
+def _holdout(
+    panel: pl.DataFrame | None = None, gone: pl.Expr | None = None
+) -> main_result.MainResult:
+    """The holdout result, from another panel or without the signals where ``gone``."""
+    original, book, parts, signals = _long()
+    models = {
+        name: table.filter(True if gone is None else ~gone).drop("hy")
+        for name, table in signals.items()
+    }
+    return main_result.main_result(book, original if panel is None else panel, models, parts)
+
+
+@cache
+def _whole() -> main_result.MainResult:
+    return _holdout()
+
+
+def _assert_same(found: pl.DataFrame, expected: pl.DataFrame) -> None:
+    assert_frame_equal(found, expected, rel_tol=0, abs_tol=1e-12)
+
+
+def _assert_no_numbers(rows: pl.DataFrame, kept: list[str], n_months: int) -> None:
+    assert rows.height > 0
+    assert set(rows["n_months"]) == {n_months}
+    assert all(rows[name].null_count() == 0 for name in kept)
+    rest = rows.drop(kept)
+    assert [name for name in rest.columns if rest[name].null_count() < rows.height] == []
+
+
+KEPT_MAIN = ["universe", "bonds", "model", "bond_months", "keys_sha256"]
+KEPT_MAIN += ["unscored_bond_months", "n_months"]
+KEPT_COMPARISON = ["universe", "arm", "against", "setting", "bonds", "bond_months"]
+KEPT_COMPARISON += ["keys_sha256", "ranked_bond_months", "n_months"]
+
+
+@pytest.mark.usefixtures("opened")
+@pytest.mark.parametrize("where", ["middle", "last", "first"])
+def test_C105_a_short_non_callable_row_stays_without_numbers(where: str) -> None:
+    short = pl.col("hy") & pl.col("month").is_in(_formed("holdout", where))
+    # The long world has too few non-callable HY bonds: here none of them is callable,
+    # but for all of them in the short months.
+    enough = _long()[0].with_columns(call=pl.when("hy").then(0).otherwise("call"))
+    panel = enough.with_columns(call=pl.when(short).then(1).otherwise("call"))
+
+    found, whole = _holdout(panel), _holdout(enough)
+
+    row = (pl.col("universe") == "hy") & (pl.col("setting") == "non_callable")
+    assert whole.comparison.filter(row)["n_months"].item() == 83
+    assert whole.comparison.filter(row)["raw_return_gap_not_at_equal_risk"].item() is not None
+    _assert_no_numbers(found.comparison.filter(row), KEPT_COMPARISON, 80)
+    ranked = [r.comparison.filter(row)["ranked_bond_months"].item() for r in (found, whole)]
+    assert ranked[0] < ranked[1]
+    _assert_same(found.comparison.filter(~row), whole.comparison.filter(~row))
+    _assert_same(found.main, whole.main)
+    _assert_same(found.monthly, whole.monthly)
+
+
+@pytest.mark.usefixtures("opened")
+def test_C105_a_published_set_short_at_the_end_stays_without_numbers() -> None:
+    short = pl.col("hy") & pl.col("month").is_in(_formed("holdout", "last"))
+    panel = _long()[0].with_columns(val_ipr_dts=pl.when(~short).then("val_ipr_dts"))
+
+    found, whole = _holdout(panel), _whole()
+
+    row = (pl.col("universe") == "hy") & (pl.col("bonds") == "published")
+    _assert_no_numbers(found.main.filter(row), KEPT_MAIN, 80)
+    _assert_no_numbers(found.comparison.filter(row), KEPT_COMPARISON, 80)
+    assert found.monthly.filter(row).group_by("model").len()["len"].to_list() == [80] * 6
+    for name in ("main", "comparison", "monthly"):
+        _assert_same(getattr(found, name).filter(~row), getattr(whole, name).filter(~row))
+
+
+@pytest.mark.usefixtures("opened")
+@pytest.mark.parametrize(
+    ("short", "named"),
+    [
+        ({"ig": "middle"}, "ig: 80 of 83 months"),
+        ({"ig": "last"}, "ig: 80 of 83 months"),
+        ({"hy": "middle"}, "hy: 80 of 83 months"),
+        ({"hy": "last"}, "hy: 80 of 83 months"),
+        ({"ig": "first", "hy": "last"}, "ig: 80 of 83 months; hy: 80 of 83 months"),
+    ],
+)
+def test_C105_a_short_main_row_stops_the_run(short: dict[str, str], named: str) -> None:
+    gone = pl.any_horizontal(
+        (pl.col("hy") == UNIVERSES[universe]) & pl.col("month").is_in(_formed("holdout", where))
+        for universe, where in short.items()
+    )
+    # The whole message, so that no return is in it.
+    message = f"^too few bonds for a portfolio of all bonds, {named}$"
+    with pytest.raises(ValueError, match=message):
+        _holdout(gone=gone)
+
+
+@pytest.mark.usefixtures("opened")
+@pytest.mark.parametrize(
+    ("period", "universes", "message"),
+    [
+        ("holdout", ["hy"], "hy: 82 of 83 months"),
+        ("development", ["hy"], "hy: 131 of 132 months"),
+        ("holdout", ["ig", "hy"], "82 return months, not the 83 of holdout"),
+        ("development", ["ig", "hy"], "131 return months, not the 132 of development"),
+    ],
+)
+def test_C105_a_holdout_run_short_of_a_month_writes_no_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    period: str,
+    universes: list[str],
+    message: str,
+) -> None:
+    monkeypatch.setenv("CVML_COMMIT", COMMIT)
+    panel = build_panel(_raw()[0])
+    signals = {name: _planted(panel, name) for name in FOLDERS}
+    last = _formed(period, "last")[-1]
+    flags = [UNIVERSES[universe] for universe in universes]
+    gone = pl.col("hy").is_in(flags) & (pl.col("month") == last)
+    signals[period] = {name: table.filter(~gone) for name, table in signals[period].items()}
+    for name, tables in signals.items():
+        _save(tmp_path, name, tables)
+
+    with pytest.raises(ValueError, match=message):
+        _main(tmp_path, "holdout", "--period", "holdout")
+    assert not _written(tmp_path, "holdout").exists()

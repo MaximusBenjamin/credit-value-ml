@@ -19,6 +19,12 @@ signals are only ever compared on the same bond-months, one of two sets:
 * ``published``: those of ``all`` that have both published signals. The published
   signals are compared with the models here.
 
+**Months without a portfolio** (too few ranked bonds). The main rows, every model on
+``all`` and the settings ``main``, ``next_month`` and ``equal_weights``, need every
+return month of the signals: a short one is an error. A side row, those of
+``published``, ``non_callable`` and ``same_rating_flag``, stays when it is short,
+with its true months and bonds and nothing calculated from returns.
+
 A signal is missing outside its set. Returns, volatilities and Sharpe ratios are
 stated per year, and are net of the measured costs unless the name says
 otherwise. The verdict is that of :func:`cvml.evaluate.compare.verdict`.
@@ -29,7 +35,7 @@ import hashlib
 import logging
 import math
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
@@ -58,6 +64,8 @@ __all__ = [
     "MainResult",
     "main",
     "main_result",
+    "return_months",
+    "testable",
 ]
 
 MODELS = ("l0", "l1", "m1", "m2")
@@ -154,8 +162,8 @@ class MainResult:
 
     ``monthly``: every portfolio of ``main``, month by month of the return.
 
-    Where the months of a portfolio are too few to test or have a hole, which the
-    set ``all`` does not allow in the ``main`` setting, its statistics are null.
+    A row whose ``n_months`` is below the return months of the signals, or too few
+    to test, has no statistics. No main row is.
 
     ``evidence``: what the verdict reads, per universe, without the holdout.
     """
@@ -171,6 +179,7 @@ def main_result(
     panel: pl.DataFrame,
     signals: Mapping[str, pl.DataFrame],
     parts: pl.DataFrame,
+    period: str | None = None,
 ) -> MainResult:
     """Compare the models and judge the primary comparison, M1 against L1.
 
@@ -178,15 +187,26 @@ def main_result(
     ``book`` what :func:`cvml.portfolio.sorts.prepare` makes of it. ``signals``
     maps each of :data:`MODELS` to its ``cusip``, ``month`` (formation month) and
     ``signal``; the published signals are columns of ``panel``. ``parts`` comes
-    from :func:`cvml.evaluate.decompose.bond_parts`.
+    from :func:`cvml.evaluate.decompose.bond_parts`. With ``period``, the return
+    months of the signals must be all of its months.
 
     Raises when ``signals`` holds other names, a signal has no bond-month in the
-    panel, a model misses an eligible bond-month that another one scores, or the
-    months of a comparison on ``all`` cannot be tested.
+    panel, a model misses an eligible bond-month that another one scores, a main
+    row is short of months, or those months cannot be tested.
     """
     config = book.config
     by_set, sets, unscored = _bond_sets(book, panel, signals)
+    months = return_months(book, signals.values(), period)
     results = {key: sorts.backtest(book, table) for key, table in by_set.items()}
+    # The four models rank the same bonds, and so do equal weights and the later
+    # return: one series per universe tells the months of all the main rows.
+    short = [
+        f"{universe}: {held} of {len(months)} months"
+        for universe in sorts.UNIVERSES
+        if (held := results["all", PRIMARY[0]].returns(universe).height) < len(months)
+    ]
+    if short:
+        raise ValueError(f"too few bonds for a portfolio of all bonds, {'; '.join(short)}")
     factors = sorts.factors(book)
     found = {
         (universe, bonds, pair): _evidence(
@@ -195,7 +215,8 @@ def main_result(
         for universe in sorts.UNIVERSES
         for bonds, pairs in COMPARISONS.items()
         for pair in pairs
-        if bonds == "all" or all(_testable(results[bonds, name].returns(universe)) for name in pair)
+        if bonds == "all"
+        or all(testable(results[bonds, name].returns(universe), months) for name in pair)
     }
     primary = {universe: found[universe, "all", PRIMARY] for universe in sorts.UNIVERSES}
     verdicts = compare.verdict(primary, config)
@@ -211,7 +232,7 @@ def main_result(
                     "model": name,
                     **sets[universe, bonds],
                     "unscored_bond_months": unscored[universe],
-                    **_portfolio(universe, result, parts, market, config),
+                    **_portfolio(universe, result, months, parts, market, config),
                 }
             )
             monthly.append(
@@ -274,7 +295,7 @@ def main_result(
                     "bonds": "all",
                     **sets[universe, "all"],
                     "ranked_bond_months": ranked,
-                    **_gap(a, b, _sharpe_gap(a, b, config) if _testable(a) else None),
+                    **_gap(a, b, _sharpe_gap(a, b, config) if testable(a, months) else None),
                 }
             )
     return MainResult(
@@ -401,13 +422,14 @@ def _repeats(
 def _portfolio(
     universe: str,
     result: sorts.Backtest,
+    months: np.ndarray,
     parts: pl.DataFrame,
     market: pl.DataFrame,
     config: Config,
 ) -> dict[str, object]:
     """The columns of ``main`` that describe one portfolio."""
     monthly = result.monthly.filter(universe=universe)
-    if not _testable(result.returns(universe)):
+    if not testable(result.returns(universe), months):
         return {"n_months": monthly.height}
     gross, net, cost = (monthly[name].to_numpy() for name in ("gross", "ret", "cost"))
     volatility = float(np.std(net, ddof=1)) * _ROOT_YEAR
@@ -520,23 +542,47 @@ def _sharpe_gap(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> compare.Sha
     )
 
 
-def _testable(returns: pl.DataFrame) -> bool:
-    """Whether the months are enough for a test and have no hole."""
+def return_months(
+    book: sorts.Book, signals: Iterable[pl.DataFrame], period: str | None = None
+) -> np.ndarray:
+    """The return months of ``signals``: the month after each of theirs that has one.
+
+    With ``period``, raises unless they are all the months of that period.
+    """
+    formed = pl.concat([table["month"].cast(pl.Int64) for table in signals]).unique()
+    rows = book.rows.filter(pl.col("month").is_in(formed.implode()))
+    months: np.ndarray = rows["month"].unique().sort().to_numpy() + 1
+    if period is not None:
+        wanted = getattr(book.config.periods, period)
+        every = np.arange(wanted.first.index, wanted.last.index + 1)
+        if not np.array_equal(months, every):
+            raise ValueError(
+                f"the signals have {len(months)} return months, not the {len(every)} of {period}"
+            )
+    return months
+
+
+def testable(returns: pl.DataFrame, expected: np.ndarray | None = None) -> bool:
+    """Whether the months are enough for a test and have no hole.
+
+    With ``expected``, they must also be all of those.
+    """
     months = returns["month"].to_numpy()
+    if expected is not None and not np.array_equal(months, expected):
+        return False
     return len(months) >= stats.MIN_MONTHS and bool(np.all(np.diff(months) == 1))
 
 
 def _gap(
     a: pl.DataFrame, b: pl.DataFrame, gap: compare.SharpeDifference | None
 ) -> dict[str, object]:
-    """The columns of one gap; those of the test are left out when there is none."""
+    """The columns of one gap: only ``n_months`` when there is no test."""
     if not a["month"].equals(b["month"]):
         raise ValueError("the two portfolios of a comparison cover different months")
     row: dict[str, object] = {"n_months": a.height}
-    if a.height:
+    if gap is not None:
         raw = (a["ret"] - b["ret"]).to_numpy().mean()
         row["raw_return_gap_not_at_equal_risk"] = float(raw) * _YEAR
-    if gap is not None:
         row |= {"sharpe_arm": gap.sharpe_a, "sharpe_against": gap.sharpe_b}
         row |= {name: getattr(gap, name) for name in _GAP}
     return row
@@ -550,7 +596,7 @@ def _trailing(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> dict[str, obj
         for table in (a, b)
     )
     row: dict[str, object] = {"trailing_months": scaled_a.height}
-    if _testable(scaled_a):
+    if testable(scaled_a):
         gap = _sharpe_gap(scaled_a, scaled_b, config)
         row |= {
             "trailing_difference": gap.difference,
@@ -604,7 +650,7 @@ def main(
             )
             for name in MODELS
         }
-        return main_result(book, panel, signals, parts)
+        return main_result(book, panel, signals, parts, months_of)
 
     result = result_of(period, listing_dir)
     comparison = result.comparison
