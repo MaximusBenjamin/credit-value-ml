@@ -127,10 +127,11 @@ number of checks.
   return rank the two alike.
 - **The cost of borrowing bonds to sell them short is not included.** Real returns would be lower
   still. How that would change the gaps is unknown.
-- **HY looks cheaper to trade than IG** in 23 of the 24 years of
+- **HY looks cheaper to trade than IG** in 23 of the 24 years from 2002 to 2025 in
   [cost_summary.csv](../results/cost_summary.csv): a median half-spread of 14.8 against 18.6 basis
-  points in 2018. Many readers will expect the opposite. Longer maturities in IG may explain it, but
-  that has not been checked: there is no table of half-spreads by maturity yet.
+  points in 2018. That table holds costs only, no returns. Many readers will expect the opposite.
+  Longer maturities in IG may explain it, but that has not been checked: there is no table of
+  half-spreads by maturity yet.
 
 ## The other questions
 
@@ -185,7 +186,7 @@ narrows, which is what a value signal hopes for.
 - In 2008 and 2009 carry, costs and spread change were all larger. M1's carry was 2.4% a year in IG
   and 6.2% in HY, against 0.7% and 3.2% in the other years. Its costs were 15.6% and 16.9%, against
   4.4% and 4.5%. Its spread change was 9.0% and 7.4%, but over only 24 months both intervals include
-  zero.
+  zero. In HY in 2008 and 2009 the part that is not explained was -0.9% a year (-1.6 to -0.1).
 
 ### 3. Is DTS the better control of risk?
 
@@ -218,8 +219,8 @@ would remove 88% and 86%. The main result keeps them all.
 | Only bonds with every input, models trained on those alone | +0.13 | -0.18 to +0.44 | +0.70 | +0.19 to +1.20 |
 
 - **Without account data the HY gap is smaller, and its interval includes zero.**
-- **On bonds with every input, M1 is ahead of L1 in IG too,** but only when both models learned from
-  all bonds. When they learned from those bonds alone, the interval includes zero.
+- **On bonds with every input, M1 is ahead of L1 in IG too.** The interval lies above zero only when
+  both models learned from all bonds. When they learned from those bonds alone, it includes zero.
 - For financial firms alone, dropping bonds leaves too little to judge HY: 19 months with a
   portfolio out of 132. In IG, with models trained on the bonds that remain, M1 is behind L1 there
   (-0.36, interval -0.67 to -0.05). On all IG financials the gap is +0.08 (-0.08 to +0.24).
@@ -242,10 +243,11 @@ better Sharpe ratio.
 - The fit test itself can be fooled. On made-up data in which nothing ever changed, it said "helps"
   in 5 of 50 runs for IG and in none of 50 for HY.
 - **Do a date's own settings suit that date?** In IG they do a little better there than settings
-  from other dates: the error is about 1.4% lower, with an interval above zero. In HY the interval
-  includes zero, so this test shows no sign of it. That does not mean that nothing changed: with a
-  large lasting change planted in made-up data, the interval lay above zero in only 0 of 10 runs for
-  IG and 1 of 10 for HY.
+  from other dates: the error is about 1.3% lower, with an interval above zero. On made-up data in
+  which nothing ever changed, that interval also lay above zero in 2 of 50 runs for IG and 4 of 50
+  for HY. In HY the interval includes zero, so this test shows no sign of it. That does not mean
+  that nothing changed: with a large lasting change planted in made-up data, the interval lay above
+  zero in only 0 of 10 runs for IG and 1 of 10 for HY.
 - **This text does not say that M1 adapts to market regimes, although the first rule would have
   allowed the word in IG.** That rule asked only for the interval above zero, and
   `regime_word_allowed` in `adapting.csv` still shows its answer: yes for IG. A second condition, a
@@ -270,8 +272,9 @@ does not prove the two are equal. The 95% intervals leave room for a gain of up 
 
 ### What about bonds that vanish?
 
-Some bonds have no price in the next month, and the main result leaves that month's return out. This
-could hide losses, so the main comparison was repeated in two ways.
+In about 12% of the bond-months that M1 holds in IG, and 10% in HY, the bond has no return for the
+next month, and the main result leaves these out. This could hide losses, so the main comparison was
+repeated in two ways.
 
 | M1 against L1 | IG gap | Corrected p | HY gap | Corrected p |
 |---|---|---|---|---|
