@@ -17,7 +17,9 @@ training window and predicting spread quintiles, never change that verdict.
 - **Data.** US corporate bonds by month, August 2002 to November 2025, with the equity and account
   signals of their issuers. Investment grade (IG) and high yield (HY) are studied separately.
 - **Fair spread.** A model explains each bond's spread from its terms, its risk and its issuer. No
-  price, yield, spread or duration is an input. A bond that pays more than the model says is cheap.
+  price, yield, spread or duration is an input. How much the bond's price moved is: two inputs
+  measure its volatility in the same month, and one over the 12 months before. A bond that pays more
+  than the model says is cheap.
 - **Models.** Ridge regression with splines is the linear opponent; gradient-boosted trees
   (XGBoost) are the main flexible model. A small neural net and a classic least-squares fit are
   shown beside them.
@@ -26,12 +28,17 @@ training window and predicting spread quintiles, never change that verdict.
   from a return.
 - **Portfolio.** Every month, long the cheapest fifth and short the dearest, weighted by market
   value and neutral to duration-times-spread. Returns are over duration-matched Treasuries, less
-  half the measured bid-ask spread on each trade.
+  half the measured bid-ask spread on each trade. The cost of borrowing bonds to sell them short is
+  not included.
 - **The one number.** The yearly Sharpe ratio of the XGBoost portfolio minus that of the ridge
   portfolio, both after costs, per universe. So the two are compared at equal risk.
 - **Periods.** 2008 to 2018 is for development. 2019 to 2025 is the holdout, which the code keeps
   locked until it is opened once. It is closed to tuning but not blind: how credit markets behaved
-  in those years is widely known.
+  in those years is widely known. There is one exception to the lock. To check the data against the
+  publisher's factor returns, one function reads bond returns of the whole period, beside only the
+  publisher's own value signals and spread and two market values of each bond. So
+  [results/reconciliation.csv](results/reconciliation.csv) shows mean factor returns that include
+  the holdout.
 
 "Machine learning adds value" is said of a universe only if all of these hold, fixed before any
 result:
@@ -47,7 +54,8 @@ result:
    known.
 
 If not, the study says either that the gain is carry or market risk, or that it detected no edge,
-and then gives the interval and the smallest edge the sample could have detected. Only an
+and then gives the interval and the smallest edge the sample could have detected. In investment
+grade there is no such edge to give: this sample cannot guarantee detection of any gap. Only an
 investment-grade flag is public, so nothing here is a claim about value within a rating notch.
 
 ## Results
@@ -55,6 +63,9 @@ investment-grade flag is public, so nothing here is a claim about value within a
 <!-- numbers:start -->
 The results are not there yet.
 <!-- numbers:end -->
+
+The development period already settles the verdict, "No detectable edge" in both universes. What
+those results support, and what they do not, is in [docs/DEV_RESULTS.md](docs/DEV_RESULTS.md).
 
 ## Run the example
 

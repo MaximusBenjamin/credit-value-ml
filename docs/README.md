@@ -1,8 +1,9 @@
 # How the code is put together
 
-Also here: [DATA.md](DATA.md) (sources, files, columns), [BOX.md](BOX.md) (running jobs on the
-compute machine) and [CONVENTIONS.md](CONVENTIONS.md) (rules for working on the code). Each module
-says more about itself at its top. To see the path run on made-up data, in one process and without a
+Also here: [DATA.md](DATA.md) (sources, files, columns), [DEV_RESULTS.md](DEV_RESULTS.md) (what the
+development results support), [BOX.md](BOX.md) (running jobs on the compute machine) and
+[CONVENTIONS.md](CONVENTIONS.md) (rules for working on the code). Each module says more about itself
+at its top. To see the path run on made-up data, in one process and without a
 download: `uv run python -m cvml.demo`.
 
 A **month** in the code is `year * 12 + month`. A signal is made in its **formation month** and the
@@ -49,6 +50,7 @@ All paths are below `src/cvml/`.
 | `evaluate/decompose.py` | splits a return into carry, spread change, defaults and the rest |
 | `evaluate/reconcile.py` | rebuilds the publisher's value factors, as a check of data and timing |
 | `evaluate/main_result.py` | the main tables: every model, and XGBoost against ridge |
+| `evaluate/after_the_fact.py` | checks of the development result chosen after it was seen |
 | `evaluate/decompose_report.py` | how much of each model's return is carry |
 | `evaluate/risk_control.py` | duration-times-spread against duration plus spread |
 | `evaluate/missing.py` | what dropping bonds with missing accounts does |
@@ -86,6 +88,7 @@ steps from `results/` of the commit it runs, so fetch and commit them before the
 | 3. Tune and make signals (GPU) | `python -m cvml.run_signals` | `results/dev/signals.json`, `fit.csv` |
 | 4. Variants (GPU) | `python -m cvml.run_variants` | `results/dev/variants.json`, `fit_variants.csv` |
 | 5. Main result | `python -m cvml.evaluate.main_result` | `main.csv`, `comparison.csv`, `monthly_long_short.csv` |
+| | `python -m cvml.evaluate.after_the_fact` | `after_the_fact.csv`, from `monthly_long_short.csv` alone |
 | 6. Secondary questions | `python -m cvml.evaluate.decompose_report` | `decomposition*.csv` |
 | | `python -m cvml.evaluate.risk_control` | `risk_control.csv` |
 | | `python -m cvml.evaluate.missing` | `missing.csv` |
