@@ -1,0 +1,15 @@
+question,test,universe,estimate,p_value,adjusted_p_value,significant,sentence
+5,fit,hy,0.0009554410,0.0435910810,0.0871821620,false,not shown that adapting helps
+5,fit,ig,0.0000354004,0.9393941553,0.9393941553,false,not shown that adapting helps
+6,fit,hy,0.0426875673,0.0003282263,0.0009846789,false,not shown that the longer window helps
+6,fit,ig,0.0276278847,0.0000001311,0.0000005244,false,not shown that the longer window helps
+7,net_sign,hy,-0.0295021619,,,,not shown that classification helps
+7,net_sign,ig,0.0624519125,,,,not shown that classification helps
+1,sharpe,hy,-0.0867654216,0.6960229428,1.0000000000,false,
+1,sharpe,ig,0.0006656333,0.9978934899,1.0000000000,false,
+5,sharpe,hy,0.2384673476,0.0043895690,0.0351165520,true,not shown that adapting helps
+5,sharpe,ig,-0.0401999063,0.0123363523,0.0863544661,false,not shown that adapting helps
+6,sharpe,hy,-0.1727782724,0.2869544881,1.0000000000,false,not shown that the longer window helps
+6,sharpe,ig,0.2304229802,0.2184700676,1.0000000000,false,not shown that the longer window helps
+7,sharpe,hy,-0.0420129823,0.8742287645,1.0000000000,false,not shown that classification helps
+7,sharpe,ig,-0.1469036661,0.2132040228,1.0000000000,false,not shown that classification helps

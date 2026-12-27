@@ -1,0 +1,53 @@
+universe,measure,of,period,value,ci_low,ci_high,p_value,n
+ig,fit_gap,m1-fixed,all,0.0000354004,-0.0009763021,0.0010471029,0.9393941553,132
+ig,fit_gap,m1-fixed,2008-09,-0.0024515912,,,,24
+ig,fit_gap,m1-fixed,2010-14,0.0005486259,,,,60
+ig,fit_gap,m1-fixed,2015-18,0.0006373644,,,,48
+hy,fit_gap,m1-fixed,all,0.0009554410,0.0000334082,0.0018774738,0.0435910810,132
+hy,fit_gap,m1-fixed,2008-09,0.0022045321,,,,24
+hy,fit_gap,m1-fixed,2010-14,0.0000421082,,,,60
+hy,fit_gap,m1-fixed,2015-18,0.0014725613,,,,48
+ig,fit_gap,m1-long,all,0.0276278847,0.0229150205,0.0323407489,0.0000001311,132
+ig,fit_gap,m1-long,2008-09,0.0314170491,,,,24
+ig,fit_gap,m1-long,2010-14,0.0282919854,,,,60
+ig,fit_gap,m1-long,2015-18,0.0249031767,,,,48
+hy,fit_gap,m1-long,all,0.0426875673,0.0248761330,0.0604990016,0.0003282263,132
+hy,fit_gap,m1-long,2008-09,0.0668833281,,,,24
+hy,fit_gap,m1-long,2010-14,0.0313917574,,,,60
+hy,fit_gap,m1-long,2015-18,0.0447094493,,,,48
+ig,sharpe_gap,m1 minus m1-fixed,all,-0.0401999063,-0.0696063401,-0.0107934726,0.0123363523,132
+hy,sharpe_gap,m1 minus m1-fixed,all,0.2384673476,0.0932902861,0.3836444091,0.0043895690,132
+ig,sharpe_gap,m1-long minus m1,all,0.2304229802,-0.1605609048,0.6214068651,0.2184700676,132
+hy,sharpe_gap,m1-long minus m1,all,-0.1727782724,-0.5150438787,0.1694873339,0.2869544881,132
+ig,edge_share,depth,all,0.2500000000,,,,24
+ig,edge_share,learning_rate,all,0.0000000000,,,,24
+ig,edge_share,trees,all,0.0000000000,,,,24
+ig,edge_share,row_share,all,0.0000000000,,,,24
+ig,edge_share,column_share,all,0.0000000000,,,,24
+ig,edge_share,min_child_weight,all,0.0833333333,,,,24
+ig,edge_share,l2,all,0.0000000000,,,,24
+hy,edge_share,depth,all,0.1250000000,,,,24
+hy,edge_share,learning_rate,all,0.0000000000,,,,24
+hy,edge_share,trees,all,0.0000000000,,,,24
+hy,edge_share,row_share,all,0.0416666667,,,,24
+hy,edge_share,column_share,all,0.0000000000,,,,24
+hy,edge_share,min_child_weight,all,0.0000000000,,,,24
+hy,edge_share,l2,all,0.0000000000,,,,24
+ig,own_date_advantage,retuned,all,0.0018149780,0.0011987758,0.0024311803,0.0025717553,24
+ig,regime_word_allowed,retuned,all,1.0000000000,,,,24
+hy,own_date_advantage,retuned,all,0.0013055808,-0.0002595947,0.0028707563,0.0766905059,24
+hy,regime_word_allowed,retuned,all,0.0000000000,,,,24
+ig,mean_loss,retuned,all,0.1343757178,,,,24
+ig,mean_loss,fixed,all,0.1372948635,,,,24
+ig,mean_loss,"hindsight (bound, not usable in practice): chosen 2012-07",all,0.1368103567,,,,24
+hy,mean_loss,retuned,all,0.1113750736,,,,24
+hy,mean_loss,fixed,all,0.1179676431,,,,24
+hy,mean_loss,"hindsight (bound, not usable in practice): chosen 2015-01",all,0.1156168258,,,,24
+ig,noise_share,depth,all,0.5857988166,,,,6
+ig,noise_share,learning_rate,all,0.4947612512,,,,6
+ig,noise_share,min_child_weight,all,0.2132571370,,,,6
+ig,noise_share,l2,all,0.0725654169,,,,6
+hy,noise_share,depth,all,0.8671096346,,,,6
+hy,noise_share,learning_rate,all,0.6701607121,,,,6
+hy,noise_share,min_child_weight,all,0.1668897407,,,,6
+hy,noise_share,l2,all,0.0279374909,,,,6
