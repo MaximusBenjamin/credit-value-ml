@@ -357,7 +357,7 @@ def test_the_period_argument(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     with pytest.raises(SystemExit):
         parser.parse_args(["--period", "both"])
     record = tmp_path / "HOLDOUT_OPENED.json"
-    fields = {"commit": "c", "opened_at": "now", "approved_by": "planner"}
+    fields = {"commit": "c", "opened_at": "now", "approved_by": "test"}
     record.write_text(json.dumps({**fields, "settings_hash": calendar.settings_hash()}))
     monkeypatch.setattr(calendar, "HOLDOUT_RECORD", record)
     assert parser.parse_args(["--period", "holdout"]).period == "holdout"

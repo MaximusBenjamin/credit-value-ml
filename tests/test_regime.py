@@ -383,3 +383,29 @@ def test_C89_only_the_spread_changes_and_only_from_the_13th_date(tmp_path: Path)
     print(f"bonds a month (mean, lowest and highest half-year): {bonds}")
     for mean, lowest, highest in bonds.values():
         assert 0.75 * mean <= lowest <= highest <= 1.25 * mean
+
+
+def test_C111_the_counts_of_the_made_up_worlds() -> None:
+    """The counts of ``checks.csv``, taken again from the results of all the time lines."""
+    results = Path(__file__).resolve().parents[1] / "results"
+    rows = pl.read_csv(results / "regime_check.csv")
+    assert sorted(rows.select("world", "seed", "universe").rows()) == sorted(
+        (world, seed, universe)
+        for world, seeds in (("still", C88_SEEDS), ("changing", C89_SEEDS))
+        for seed in seeds
+        for universe in UNIVERSES
+    )
+
+    counted = {}
+    for universe in UNIVERSES:
+        still = rows.filter(world="still", universe=universe)
+        changing = rows.filter(world="changing", universe=universe)
+        significant = still["p_value"] < FULL.decision.significance
+        counted |= {
+            f"regime_still_fit_helps_{universe}": ((still["fit_gap"] > 0) & significant).sum(),
+            f"regime_still_fit_worse_{universe}": ((still["fit_gap"] < 0) & significant).sum(),
+            f"regime_still_own_date_above_{universe}": (still["ci_low"] > 0).sum(),
+            f"regime_changed_own_date_above_{universe}": (changing["ci_low"] > 0).sum(),
+        }
+    written = pl.read_csv(results / "checks.csv").filter(pl.col("name").str.starts_with("regime_"))
+    assert dict(written.select("name", "value").iter_rows()) == counted
