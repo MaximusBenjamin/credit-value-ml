@@ -1,4 +1,4 @@
-"""C47, C48, C85, C90 and resuming a study, on invented tables.
+"""The tuning budget, its blindness to later months, and resuming a study, on invented tables.
 
 Run as a script, this file is a tuning worker for the supervisor.
 """
@@ -181,7 +181,7 @@ def _settings(result: list[dict[str, pl.DataFrame]], space: Any) -> list[dict[st
     return _trials(result).select(sorted(space)).to_dicts()
 
 
-# --- C48: the interface and the budget ---------------------------------------
+# --- the interface and the budget ---------------------------------------
 
 
 def test_C48_a_table_that_holds_a_return_is_refused(tmp_path: Path) -> None:
@@ -404,7 +404,7 @@ def test_a_real_net_that_diverges_is_counted(monkeypatch: pytest.MonkeyPatch) ->
     assert trials["diverged"].all() and trials["loss"].n_unique() == 1
 
 
-# --- C85: the arms differ only in the loss -----------------------------------
+# --- the arms differ only in the loss -----------------------------------
 
 
 def test_C85_arms_fit_the_same_rows_inputs_folds_and_draws(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -458,7 +458,7 @@ def test_C85_the_class_loss_counts_how_far_the_miss_is() -> None:
     np.testing.assert_allclose(worst, -4 * np.log(1e-7), rtol=1e-6)
 
 
-# --- C47 and C90: no look-ahead ----------------------------------------------
+# --- no look-ahead ----------------------------------------------
 
 
 @pytest.mark.parametrize("month", [Month(2007, 7).index, JANUARY], ids=["july", "january"])

@@ -6,7 +6,11 @@ third, fourth cut? A model fitted to :func:`labels` predicts the four
 probabilities of "yes". :func:`signal` turns them into ``F(u)``: the bond's place
 ``u`` among the spreads of its month and universe, read on the distribution the
 model predicts for a bond with its characteristics. Near 1 means wider than
-almost all such bonds, so cheap.
+almost all such bonds, so cheap::
+
+    y = labels(panel, seed)            # (rows, 4) of 0 and 1, NaN if not ranked
+    u = spread_ranks(panel, seed)      # (rows,)
+    score = signal(above[None], u)     # above: a model's (rows, 4) probabilities
 
 A rank in a group is turned into a place between 0 and 1 as ``(rank + 0.5) /
 bonds``, the lowest rank being 0. Equal values are ordered by the seeded CUSIP
@@ -27,11 +31,11 @@ _CUTS = np.arange(1, _CLASSES) / _CLASSES
 
 
 def labels(panel: pl.DataFrame, seed: int) -> NDArray[np.float64]:
-    """The four yes/no targets of every row of ``panel``, shaped (rows, 4).
+    """The four yes/no targets of every row, shaped (rows, 4).
 
-    Column ``k`` is 1 when the bond's quintile is above ``k + 1``. ``panel`` has
-    ``cusip``, ``month``, ``hy``, ``cs`` and ``eligible``. Only eligible rows with
-    a spread are ranked; the other rows are NaN.
+    ``panel`` needs ``cusip``, ``month``, ``hy``, ``cs`` and ``eligible``. ``seed``
+    orders equal spreads. Column ``k`` is 1 when the bond's quintile is above ``k +
+    1``, else 0. Only eligible rows with a spread are ranked; the other rows are NaN.
     """
     ranked = _spread_places(panel, seed)
     out = np.full((panel.height, _CLASSES - 1), np.nan)
@@ -41,10 +45,12 @@ def labels(panel: pl.DataFrame, seed: int) -> NDArray[np.float64]:
 
 
 def spread_ranks(panel: pl.DataFrame, seed: int) -> NDArray[np.float64]:
-    """``u`` of every row of ``panel``: the place of its spread in month x universe.
+    """Each bond's place ``u`` among the spreads of its month and universe, 0 to 1.
 
-    The rows ranked, and the order among equal spreads, are those of
-    :func:`labels`; the other rows are NaN.
+    ``panel`` needs ``cusip``, ``month``, ``hy``, ``cs`` and ``eligible``. ``seed``
+    orders equal spreads. Returns one value per row of ``panel``. The rows ranked,
+    and the order among equal spreads, are those of :func:`labels`; the other rows
+    are NaN.
     """
     ranked = _spread_places(panel, seed)
     out = np.full(panel.height, np.nan)
@@ -55,9 +61,10 @@ def spread_ranks(panel: pl.DataFrame, seed: int) -> NDArray[np.float64]:
 def cumulative(above: NDArray[np.float64]) -> NDArray[np.float64]:
     """The probability of lying below each cut, rising from the first cut to the last.
 
-    ``above`` holds the predicted probabilities of "above the cut" in its last
-    axis, one per cut. Each question is fitted on its own, so they can cross; the
-    four are sorted.
+    ``above`` holds the predicted probabilities of "above the cut" in its last axis,
+    four of them. Each question is fitted on its own, so they can cross; the four are
+    sorted. Returns an array of the same shape. Raises :class:`ValueError` for
+    another number of cuts or a probability that is missing or outside [0, 1].
     """
     if above.shape[-1] != _CLASSES - 1:
         raise ValueError(f"expected {_CLASSES - 1} probabilities, got {above.shape[-1]}")
@@ -67,12 +74,15 @@ def cumulative(above: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def signal(above: NDArray[np.float64], u: NDArray[np.float64]) -> NDArray[np.float64]:
-    """``F(u)`` of every scored row.
+    """``F(u)`` of every scored row: near 1 is cheap, near 0 is dear.
 
     ``above`` is shaped (runs, rows, 4): one run per fold assignment, and per net
-    seed, each predicting every row. Each run's probabilities are sorted
-    (:func:`cumulative`) and then averaged over the runs. ``F`` joins (0, 0), the
-    averaged probability at each cut and (1, 1) by straight lines.
+    seed, each predicting every row with the probability of being above each cut.
+    ``u`` is each row's place, as :func:`spread_ranks` gives it. Each run's
+    probabilities are sorted (:func:`cumulative`) and then averaged over the runs.
+    ``F`` joins (0, 0), the averaged probability at each cut and (1, 1) by straight
+    lines. Returns one value per row. Raises :class:`ValueError` for another shape or
+    a value outside [0, 1].
     """
     if above.ndim != 3 or len(above) == 0 or above.shape[1:2] != u.shape:
         raise ValueError(f"above must be shaped (runs, {len(u)} rows, {_CLASSES - 1})")
@@ -93,10 +103,12 @@ def conditional_rank(table: pl.DataFrame, seed: int) -> NDArray[np.float64]:
     """M1-rank: the place of the residual among bonds with a similar predicted spread.
 
     ``table`` holds the scored bonds, with ``cusip``, ``month``, ``hy``,
-    ``predicted`` (the model's predicted spread, or anything that orders bonds of
-    a month and universe the same way) and ``residual`` (actual minus predicted).
-    Each month x universe is cut into fifths by ``predicted``; the result is the
-    place of ``residual`` within its fifth, one value per row of ``table``.
+    ``predicted`` (the model's predicted spread, or anything that orders bonds of a
+    month and universe the same way) and ``residual`` (actual minus predicted).
+    ``seed`` orders equal values. Each month x universe is cut into fifths by
+    ``predicted``; the result is the place of ``residual`` within its fifth, 0 to 1,
+    one value per row of ``table``. Raises :class:`ValueError` if ``predicted`` or
+    ``residual`` is missing or not finite.
     """
     rows = _keyed(table.with_row_index("row"), seed)
     for name in ("predicted", "residual"):

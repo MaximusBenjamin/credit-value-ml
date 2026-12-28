@@ -1,7 +1,8 @@
 """Classification against regression, on invented tables and test signals.
 
 A test signal is the planted mispricing plus noise; more noise makes a weaker arm.
-C87 is the exception: it fits the arms themselves, in the shared world of ``worlds``.
+The last test is the exception: it fits the arms themselves, in the shared world of
+``worlds``.
 """
 
 from collections import Counter
@@ -293,7 +294,7 @@ def test_m1_rank_needs_a_target_for_every_signal() -> None:
         classification.m1_rank(signal, target[1:], CONFIG.base_seed)
 
 
-# Fixed settings for C87; they are not tuned.
+# Fixed settings for the test that fits the arms; they are not tuned.
 TREES = {
     "depth": 3,
     "learning_rate": 0.1,

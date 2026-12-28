@@ -1,10 +1,10 @@
-"""The artificial world of the cases that run the whole path, for any model (C43-C46).
+"""The artificial world of the tests that run the whole path, for any model.
 
 Artificial panel, features, a model, portfolio. A model takes part with what it
 predicts for every row of :class:`World`; :func:`protocol_b_predictions` makes
 that for a model fitted split by split.
 
-The artificial world needs two adjustments for C46, both said where they are made
+The test on a world without mispricing needs two adjustments, both said where they are made
 (:func:`world` and :func:`long_short`).
 """
 
@@ -31,9 +31,9 @@ from cvml.synthetic import SyntheticSettings, generate
 
 CONFIG = load_config()
 UNIVERSES = ("ig", "hy")
-# Independent panels of the C46 test of a zero mean, which is across them.
+# Independent panels for the test of a zero mean, which is across them.
 NULL_SEEDS = tuple(range(100, 120))
-# The planted mispricing of C43. L0 sees no issuer equity or accounts, which drive
+# The planted mispricing that a model must find. L0 sees no issuer equity or accounts, which drive
 # fair spreads in the artificial world, so they stay in its residual. At the
 # world's default mispricing (0.15) its correlation with the planted one is 0.44
 # in IG.
@@ -76,8 +76,8 @@ def world(
 
     Without mispricing, the issuers' volatility and accounts are also held still.
     The artificial world walks them inside a band, so a value near an edge tends
-    back: a return that can be forecast and is not mispricing, which the premise
-    of C46 excludes.
+    back: a return that can be forecast and is not mispricing, which a world
+    without mispricing must not have.
     """
     chosen = SyntheticSettings(n_months=48, mispricing_sd=mispricing_sd, fair_value=fair_value)
     with pytest.MonkeyPatch.context() as patch:

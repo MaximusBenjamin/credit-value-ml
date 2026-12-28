@@ -817,7 +817,7 @@ def test_main_stops_when_the_raw_files_fail_their_check(monkeypatch: pytest.Monk
     assert asked == [["verify"]]
 
 
-# --- C105: months with too few bonds -----------------------------------------
+# --- months with too few bonds -----------------------------------------
 
 
 def _formed(period: str, where: str) -> list[int]:

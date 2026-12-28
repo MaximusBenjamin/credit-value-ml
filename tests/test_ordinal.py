@@ -1,4 +1,4 @@
-"""C84 and C86, the quintile labels, probabilities and signal, on invented tables."""
+"""The quintile labels, probabilities and signal, on invented tables."""
 
 import hashlib
 from pathlib import Path
@@ -195,7 +195,7 @@ def test_conditional_rank_refuses_a_value_it_cannot_rank(column: str, value: flo
         ordinal.conditional_rank(table, SEED)
 
 
-# C86: the two classifiers of the study on the shared artificial world, with C43's planted
+# The two classifiers of the study on the shared artificial world, with a planted
 # mispricing and fixed settings. Not tuned.
 M1_SETTINGS: dict[str, Any] = {
     "depth": 3,

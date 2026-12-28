@@ -1,7 +1,10 @@
 """Read ``config/study.toml`` into frozen dataclasses.
 
 The dataclasses are the schema: a key the file has and the class lacks, a key
-the file lacks, or a value of the wrong type raises :class:`ConfigError`.
+the file lacks, or a value of the wrong type raises :class:`ConfigError`::
+
+    config = load_config()
+    config.periods.development.last.index   # 2018 * 12 + 12
 """
 
 import re
@@ -35,12 +38,16 @@ class Month:
 
 @dataclass(frozen=True)
 class Period:
+    """A stretch of months, both ends included."""
+
     first: Month
     last: Month
 
 
 @dataclass(frozen=True)
 class Periods:
+    """The return months of the warm-up, the development period and the holdout."""
+
     warmup: Period
     development: Period
     holdout: Period
@@ -48,6 +55,13 @@ class Periods:
 
 @dataclass(frozen=True)
 class Universe:
+    """Which bond-months count.
+
+    A row counts when its spread is above ``min_spread_exclusive`` and its return
+    type is ``eligible_ret_type``. It is high yield when its rating flag is
+    ``hy_spc_rat``.
+    """
+
     min_spread_exclusive: float
     eligible_ret_type: str
     hy_spc_rat: int
@@ -55,6 +69,13 @@ class Universe:
 
 @dataclass(frozen=True)
 class Inputs:
+    """How the model inputs are made.
+
+    ``tmat_cap_years`` caps years to maturity. ``vol12`` needs
+    ``vol12_min_values`` returns in a window of ``vol12_window_months`` months.
+    Stock rows after ``stock_last_month`` are not read.
+    """
+
     tmat_cap_years: float
     vol12_window_months: int
     vol12_min_values: int
@@ -63,6 +84,13 @@ class Inputs:
 
 @dataclass(frozen=True)
 class Protocol:
+    """How training and scoring rows are split.
+
+    ``folds`` groups of issuers, drawn ``fold_assignments`` times over. A model of
+    one month trains on ``train_months`` months, with weights that halve every
+    ``half_life_months`` months.
+    """
+
     folds: int
     fold_assignments: int
     train_months: int
@@ -71,6 +99,16 @@ class Protocol:
 
 @dataclass(frozen=True)
 class Models:
+    """How the models are tuned.
+
+    Settings are chosen again in the calendar months ``retune_months``, scored on the
+    months ``score_lags`` before, with ``tuning_trials`` settings of which the first
+    ``shared_trials`` are the same at every date. ``repeat_dates`` are tuned twice
+    more. ``fixed_score_months`` choose the settings that never change. A net
+    averages ``net_seeds_per_assignment`` seeds. ``huber_k`` scales the threshold of
+    the Huber loss.
+    """
+
     net_seeds_per_assignment: int
     tuning_trials: int
     retune_months: tuple[int, ...]
@@ -83,6 +121,13 @@ class Models:
 
 @dataclass(frozen=True)
 class Portfolio:
+    """How portfolios are formed.
+
+    ``quantiles`` equal groups by signal, within ``neutral_dts_groups`` groups of
+    duration-times-spread. A month needs ``min_bonds_per_month`` ranked bonds.
+    Results are also shown at ``cost_multipliers`` times the measured cost.
+    """
+
     quantiles: int
     neutral_dts_groups: int
     min_bonds_per_month: int
@@ -91,6 +136,13 @@ class Portfolio:
 
 @dataclass(frozen=True)
 class Statistics:
+    """How uncertainty is measured.
+
+    ``hac_lags`` months for Newey-West; ``bootstrap_draws`` draws of blocks of mean
+    length ``bootstrap_mean_block_months``; ``ewc_scale`` sets the number of cosine
+    terms of the test that decides.
+    """
+
     hac_lags: int
     bootstrap_draws: int
     bootstrap_mean_block_months: int
@@ -99,6 +151,12 @@ class Statistics:
 
 @dataclass(frozen=True)
 class Decision:
+    """The numbers of the decision rule.
+
+    The largest p-value ``significance``, the ``power`` at which the smallest
+    detectable gap is stated, and the number of ``universes`` corrected for.
+    """
+
     significance: float
     power: float
     universes: int
@@ -106,6 +164,8 @@ class Decision:
 
 @dataclass(frozen=True)
 class Config:
+    """Every date, threshold and seed of the study, as in ``config/study.toml``."""
+
     base_seed: int
     periods: Periods
     universe: Universe
@@ -118,13 +178,23 @@ class Config:
 
 
 def load_config(path: Path = DEFAULT_PATH) -> Config:
-    """Load and check the study settings."""
+    """The study settings, read and checked.
+
+    ``path`` is a TOML file, ``config/study.toml`` by default. Raises
+    :class:`ConfigError` if it does not fit the schema, :class:`OSError` if it cannot
+    be read and :class:`tomllib.TOMLDecodeError` if it is not TOML.
+    """
     with path.open("rb") as handle:
         return parse_config(tomllib.load(handle))
 
 
 def parse_config(raw: dict[str, Any]) -> Config:
-    """Turn a parsed TOML document into a checked :class:`Config`."""
+    """A checked :class:`Config` from an already parsed TOML document.
+
+    ``raw`` is the document as :func:`tomllib.load` gives it. Raises
+    :class:`ConfigError` for an unknown or missing key, a value of the wrong type, or
+    periods that do not follow each other without gap or overlap.
+    """
     config: Config = _convert(Config, raw, "")
     _check_periods(config.periods)
     return config

@@ -1,4 +1,5 @@
-"""C40-C42 on the real panel, and the sorting code on small hand-made panels.
+"""The publisher's factors rebuilt on the real panel, and the sorting code on small
+hand-made panels.
 
 The tests marked ``real`` run in a box job, where ``CVML_ROOT`` is set; without it
 they are skipped. The others run anywhere. The reconciliation covers the whole

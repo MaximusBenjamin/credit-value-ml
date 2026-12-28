@@ -98,13 +98,18 @@ class Study:
 
     @property
     def name(self) -> str:
+        """``<arm>/<universe>/<retuning month>``."""
         return f"{self.arm}/{self.seed_text}"
 
     def unit_name(self, trial: int) -> str:
+        """The name of the unit of work of trial number ``trial``."""
         return f"{self.name}/trial-{trial:03d}"
 
     def units(self, key: Key, config: Config) -> list[Unit]:
-        """The units of all its trials, in order."""
+        """The units of all its trials, in order, each with ``key``.
+
+        ``config`` gives the number of trials.
+        """
         return [Unit(self.unit_name(i), key) for i in range(config.models.tuning_trials)]
 
 
@@ -124,14 +129,20 @@ def tune(
 ) -> None:
     """Compute the trials named in ``units`` and write each under ``out``.
 
-    This is the work of a worker of :func:`cvml.supervise.supervise`: pass the
-    task's ``units``, ``root`` and ``out``. Earlier trials of a study are read
-    from ``root``.
+    This is the work of a worker of :func:`cvml.supervise.supervise`: pass the task's
+    ``units``, ``root`` and ``out``. Earlier trials of a study are read from
+    ``root``. ``studies`` are the :class:`Study` objects the units belong to and
+    ``load`` gives each its data, as :data:`Load` says. ``config`` gives the number
+    of trials, the seed and the protocol.
 
-    A study's trials run one after another. Studies on the CPU run side by side,
-    one to a process, on up to ``processes`` of them, the investment-grade ones
-    first; then ``load`` must be importable by name. Studies on the GPU run one
-    after another in this process.
+    A study's trials run one after another. Studies on the CPU run side by side, one
+    to a process, on up to ``processes`` of them, the investment-grade ones first;
+    then ``load`` must be importable by name. Studies on the GPU run one after
+    another in this process. Returns nothing.
+
+    Raises :class:`ValueError` for a unit of no study, data of the wrong shape or
+    finished trials that do not fit the search, and
+    :class:`~cvml.checkpoint.CheckpointError` for a missing or damaged earlier trial.
     """
     wanted = {unit.name: unit.key for unit in units}
     jobs = []
@@ -242,9 +253,12 @@ def row_loss(
 ) -> NDArray[np.float64]:
     """The loss of every row, by the formula the models are trained with.
 
-    ``squared`` is the squared residual and ``huber`` the pseudo-Huber loss with
-    ``huber_slope``. ``ordinal`` adds up the log losses of the yes/no questions,
-    one per column.
+    ``loss`` is ``squared`` (the squared residual), ``huber`` (the pseudo-Huber loss
+    with ``huber_slope``) or ``ordinal`` (the log losses of the yes/no questions,
+    added up). ``y`` and ``predicted`` have the same shape: one value per row, or one
+    column per question for ``ordinal``, where ``predicted`` holds probabilities.
+    Returns one value per row. Raises :class:`ValueError` for any other ``loss``, or
+    ``huber`` without a positive ``huber_slope``.
     """
     if loss == "ordinal":
         p = np.clip(predicted, 1e-7, 1.0 - 1e-7)
@@ -262,7 +276,12 @@ def row_loss(
 
 
 def shared_settings(space: Space, config: Config) -> list[dict[str, float]]:
-    """The settings every study of ``space`` tries first: random points, at every date the same."""
+    """The settings every search tries first: random points, the same at every date.
+
+    ``space`` is a model's ``SPACE`` and ``config`` gives the seed and their number.
+    Returns one dictionary of settings per point. Raises :class:`ValueError` for an
+    unknown kind of setting.
+    """
     sampler = optuna.samplers.RandomSampler(seed=unit_seed("shared", config.base_seed))
     search = optuna.create_study(sampler=sampler)
     distributions = _distributions(space)
@@ -270,7 +289,14 @@ def shared_settings(space: Space, config: Config) -> list[dict[str, float]]:
 
 
 def load_trials(study: Study, key: Key, root: Path, config: Config) -> pl.DataFrame:
-    """The ``trial`` rows of a finished study, in order; raises if one is not finished."""
+    """The ``trial`` rows of a finished study, in order of the trials.
+
+    ``study`` is the :class:`Study`, ``key`` the key its units were written with,
+    ``root`` the folder that holds them and ``config`` gives their number. Returns
+    the columns ``trial``, one per setting, ``loss``, ``rows``,
+    ``median_abs_residual`` and ``diverged``. Raises
+    :class:`~cvml.checkpoint.Missing` if a trial is not finished.
+    """
     return pl.concat(
         load_unit(root / unit.name, unit.key)["trial"] for unit in study.units(key, config)
     )
@@ -279,9 +305,12 @@ def load_trials(study: Study, key: Key, root: Path, config: Config) -> pl.DataFr
 def chosen(trials: pl.DataFrame, model: ModelName) -> tuple[dict[str, float], list[str]]:
     """The settings of the best trial, and which of them sit on the edge of their range.
 
-    Best is the smallest loss, then the smallest number. A whole number is on the
-    edge when it is an end of its range, another one when it is within a hundredth
-    of the range of an end, on the scale it is searched in.
+    ``trials`` is a table of :func:`load_trials` and ``model`` is ``l1``, ``m1`` or
+    ``m2``. Best is the smallest loss, then the smallest trial number. Returns the
+    settings by name and the names on an edge. A whole number is on the edge when it
+    is an end of its range, another one when it is within a hundredth of the range of
+    an end, on the scale it is searched in. Raises :class:`ValueError` for an unknown
+    model.
     """
     space = _space(model)
     best = trials.sort("loss", "trial").row(0, named=True)
@@ -301,7 +330,14 @@ def chosen(trials: pl.DataFrame, model: ModelName) -> tuple[dict[str, float], li
 
 
 def huber_threshold(universe: str, month: int, key: Key, root: Path, config: Config) -> float:
-    """The Huber threshold of a universe at a retuning date, from L1's finished study there."""
+    """The Huber threshold of a universe at a retuning date.
+
+    ``universe`` is ``ig`` or ``hy`` and ``month`` the retuning date. ``key`` and
+    ``root`` point at the finished study of L1 there, and ``config`` gives the factor
+    ``models.huber_k``. The result is ``huber_k * 1.4826 *`` the median absolute
+    residual of L1's best trial, in units of the target. Raises
+    :class:`~cvml.checkpoint.Missing` if that study is not finished.
+    """
     study = Study("l1", "l1", universe, month)
     best = load_trials(study, key, root, config).sort("loss", "trial").row(0, named=True)
     return config.models.huber_k * 1.4826 * float(best["median_abs_residual"])

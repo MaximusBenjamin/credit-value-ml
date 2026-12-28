@@ -45,6 +45,12 @@ class Key:
 
 @dataclass(frozen=True)
 class Mark:
+    """What a finished unit's ``DONE.json`` records.
+
+    ``files`` maps a file name to its size in bytes and its SHA-256, and
+    ``finished_ns`` is the time it was finished, in nanoseconds since 1970.
+    """
+
     key: Key
     files: dict[str, tuple[int, str]]
     finished_ns: int
@@ -67,7 +73,12 @@ class Damaged(CheckpointError):
 
 
 def read_mark(folder: Path, key: Key) -> Mark | None:
-    """The mark of a finished unit, after checking every file; ``None`` without a mark."""
+    """The mark of a finished unit, after checking every file; ``None`` without a mark.
+
+    ``folder`` is the unit's folder and ``key`` what it must have been computed from.
+    Raises :class:`OtherKey` for another key, and :class:`Damaged` for a distrusted
+    unit or a mark or file that is not what it should be.
+    """
     if (folder / DISTRUSTED).exists():
         raise Damaged(
             f"{folder}: recomputing this unit gave another result ({DISTRUSTED}); "
@@ -112,7 +123,11 @@ def read_mark(folder: Path, key: Key) -> Mark | None:
 
 
 def load_unit(folder: Path, key: Key) -> dict[str, pl.DataFrame]:
-    """The tables of a finished unit, by name."""
+    """The tables of a finished unit, by name.
+
+    ``folder`` and ``key`` are as for :func:`read_mark`. Raises :class:`Missing` when
+    the unit is not finished, and what :func:`read_mark` raises.
+    """
     mark = read_mark(folder, key)
     if mark is None:
         raise Missing(f"{folder}: not finished")
@@ -122,8 +137,11 @@ def load_unit(folder: Path, key: Key) -> dict[str, pl.DataFrame]:
 def write_unit(folder: Path, key: Key, tables: Mapping[str, pl.DataFrame]) -> None:
     """Write a unit so that it appears whole, marked and checked, or not at all.
 
-    A unit already finished under ``key`` is left as it is. A folder without a
-    mark is replaced. Nulls are kept; NaN and infinity raise :class:`ValueError`.
+    ``folder`` is the unit's folder, ``key`` what the tables were computed from and
+    ``tables`` maps a name to each table. A unit already finished under ``key`` is
+    left as it is. A folder without a mark is replaced. Nulls are kept. Raises
+    :class:`ValueError` for no table, a bad name, or a NaN or infinity, and what
+    :func:`read_mark` raises.
     """
     if not tables:
         raise ValueError(f"{folder}: a unit needs at least one table")
@@ -157,13 +175,20 @@ def write_unit(folder: Path, key: Key, tables: Mapping[str, pl.DataFrame]) -> No
 
 
 def distrust(folder: Path) -> None:
-    """Take the mark off a unit whose result cannot be trusted, for good."""
+    """Take the mark off a unit whose result cannot be trusted, for good.
+
+    ``folder`` is the unit's folder. Raises :class:`OSError` when it has no mark.
+    """
     (folder / MARK).rename(folder / DISTRUSTED)
     _flush(folder)
 
 
 def leaves(series: pl.Series, path: str) -> Iterator[tuple[str, pl.Series]]:
-    """The flat series inside a column, with list lengths and struct nulls beside them."""
+    """The flat series inside a column, with list lengths and struct nulls beside them.
+
+    ``series`` is the column and ``path`` the name its parts are labelled from.
+    Yields (label, series) pairs.
+    """
     if isinstance(series.dtype, pl.List | pl.Array):
         if isinstance(series.dtype, pl.Array):
             series = series.cast(pl.List(series.dtype.inner))

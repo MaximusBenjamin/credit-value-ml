@@ -1,9 +1,9 @@
 """The approved inputs: what each one is made from, how, and when it was known.
 
-:data:`REGISTRY` is the whole list of plan section 4.3; no other column reaches a
-model. :data:`BANNED` names what must never be an input because it contains the
-spread or price being explained, or looks ahead. An :class:`Input` with a banned
-name or source cannot be made, and building checks the list again.
+:data:`REGISTRY` is the whole list; no other column reaches a model.
+:data:`BANNED` names what must never be an input because it contains the spread
+or price being explained, or looks ahead. An :class:`Input` with a banned name or
+source cannot be made, and building checks the list again.
 
 Duration is not an input. The published modified duration is calculated at the
 bond's own current yield, so together with maturity it gives away the spread to
@@ -101,14 +101,23 @@ class Input:
 
 
 def refuse_banned(names: Iterable[str]) -> None:
-    """Raise :class:`BannedInput` if any of ``names`` is on the banned list."""
+    """Raise :class:`BannedInput` if any of ``names`` is on the banned list.
+
+    ``names`` are column or input names, matched against the patterns of
+    :data:`BANNED` whatever their case. Returns nothing.
+    """
     found = [name for name in names if _matches(name, BANNED)]
     if found:
         raise BannedInput(f"banned as a model input: {', '.join(found)}")
 
 
 def check_inputs(inputs: Sequence[Input]) -> None:
-    """Raise on a banned name or source, a misused return, or a name used twice."""
+    """Raise unless every entry of ``inputs`` is allowed and no name is used twice.
+
+    ``inputs`` are :class:`Input` entries. Returns nothing. Raises
+    :class:`BannedInput` for a banned name or source and for a misused return, and
+    :class:`ValueError` for a name registered twice.
+    """
     for entry in inputs:
         _refuse(entry)
     names = [entry.name for entry in inputs]
@@ -138,7 +147,7 @@ def _bond(*names: str) -> tuple[Input, ...]:
 
 
 def _stock(*names: str) -> tuple[Input, ...]:
-    """Stock signals, always of the month before (plan section 4.1)."""
+    """Stock signals, always of the month before."""
     return tuple(Input(name, "stock", (name,), lag=1) for name in names)
 
 

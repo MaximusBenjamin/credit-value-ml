@@ -32,7 +32,7 @@ the worker. The net runs on the GPU, one unit at a time.
 
 It then writes to ``$CVML_OUT/results/dev`` (``holdout``) the file
 ``signals.json``, which names the root and key of every stage, and ``fit.csv``.
-Later tasks read both from ``results/`` in the repository, through
+Later commands read both from ``results/`` in the repository, through
 :func:`load_signals`, :func:`load_inputs` and :func:`stage`, and take the period
 from :func:`add_period_argument`.
 
@@ -127,7 +127,14 @@ Floats = NDArray[np.float64]
 
 @dataclass(frozen=True)
 class Inputs:
-    """The tables of stage ``inputs``, each with one row per panel row, in panel order."""
+    """The tables of stage ``inputs``, each with one row per panel row, in panel order.
+
+    ``keys`` says who and when (the columns :data:`cvml.models.tune.KEY_COLUMNS`),
+    ``target`` has ``y``, what the models are fitted to, and ``cs``, the spread, and
+    ``tree`` and ``linear`` are the inputs of the two kinds of model, as
+    :func:`cvml.features.build.tree_inputs` and
+    :func:`~cvml.features.build.linear_inputs` make them.
+    """
 
     keys: pl.DataFrame  # the columns of tune.KEY_COLUMNS
     target: pl.DataFrame  # y and cs
@@ -139,7 +146,12 @@ class Inputs:
 
 
 def check_period(period: str) -> str:
-    """``period`` as given; raises for the holdout while it is locked."""
+    """``period`` as given, ``development`` or ``holdout``.
+
+    Raises :class:`ValueError` for another word, and
+    :class:`~cvml.data.calendar.HoldoutRecordError` for the holdout while it is
+    locked.
+    """
     if period not in PERIODS:
         raise ValueError(f"unknown period: {period!r}")
     if period == "holdout" and not calendar.holdout_opened():
@@ -151,7 +163,11 @@ def check_period(period: str) -> str:
 
 
 def add_period_argument(parser: argparse.ArgumentParser) -> None:
-    """``--period development`` (default) or ``holdout``, refused while it is locked."""
+    """Give ``parser`` the option ``--period``.
+
+    It takes ``development`` (the default) or ``holdout``, refused while the holdout
+    is locked.
+    """
 
     def period(text: str) -> str:
         try:
@@ -171,8 +187,9 @@ def add_period_argument(parser: argparse.ArgumentParser) -> None:
 def results_dir(period: str, job_dir: Path | None = None) -> Path:
     """Where results of a period are written: ``<job>/results/dev`` or ``.../holdout``.
 
-    ``job_dir`` is ``$CVML_OUT`` when not given. Outside a job it is the
-    repository.
+    ``period`` is ``development`` or ``holdout``. ``job_dir`` is ``$CVML_OUT`` when
+    not given. Outside a job it is the repository. Raises what :func:`check_period`
+    raises.
     """
     folder = _FOLDERS[check_period(period)]
     if job_dir is None:
@@ -181,13 +198,16 @@ def results_dir(period: str, job_dir: Path | None = None) -> Path:
 
 
 def month_text(month: int) -> str:
-    """``YYYY-MM`` of a month index."""
+    """``YYYY-MM`` of a month index ``month``."""
     year, number = divmod(month - 1, 12)
     return f"{year}-{number + 1:02d}"
 
 
 def month_index(text: str) -> int:
-    """The month index of ``YYYY-MM``."""
+    """The month index, ``year * 12 + month``, of ``text`` written ``YYYY-MM``.
+
+    Raises :class:`ValueError` for anything else.
+    """
     year, _, number = text.partition("-")
     if len(year) != 4 or len(number) != 2 or not (year + number).isdigit():
         raise ValueError(f"not a month YYYY-MM: {text!r}")
@@ -197,7 +217,12 @@ def month_index(text: str) -> int:
 
 
 def formation_months(period: str, config: Config | None = None) -> list[int]:
-    """The months in which signals are made: each one before a return month of ``period``."""
+    """The months in which signals are made: each one before a return month.
+
+    ``period`` is ``development`` or ``holdout`` and ``config`` defaults to the
+    settings file. Returns month indices in order. Raises :class:`ValueError` for
+    another period.
+    """
     config = config or load_config()
     if period not in PERIODS:
         raise ValueError(f"unknown period: {period!r}")
@@ -216,10 +241,13 @@ def studies(
 ) -> list[tune.Study]:
     """The tuning studies of a model: every retuning date its signals use, IG first.
 
-    A date is used by protocol B (the latest retuning month) or protocol A (the
-    January of the year). M2 has the pseudo-Huber loss; its threshold comes from
-    L1's study of the same date and is not set here. ``months`` are some of the
-    formation months of ``period``; all of them when not given.
+    ``model`` is ``l1``, ``m1`` or ``m2`` and ``period`` is ``development`` or
+    ``holdout``. ``config`` defaults to the settings file. ``months`` are some of the
+    formation months of ``period``; all of them when not given. A date is used by
+    protocol B (the latest retuning month) or protocol A (the January of the year).
+    M2 has the pseudo-Huber loss; its threshold comes from L1's study of the same
+    date and is not set here. Returns :class:`~cvml.models.tune.Study` objects.
+    Raises :class:`ValueError` for months outside the period.
     """
     config = config or load_config()
     dates = sorted(
@@ -243,7 +271,13 @@ def tuning_units(
     config: Config | None = None,
     months: Iterable[int] | None = None,
 ) -> list[str]:
-    """``<model>/<universe>/<retuning month>/trial-<nnn>``, study by study."""
+    """The unit names of the tuning of a model, study by study.
+
+    A name is ``<model>/<universe>/<retuning month>/trial-<nnn>``. ``model`` is a
+    tuned model, ``period`` is ``development`` or ``holdout``, ``config`` defaults to
+    the settings file and ``months`` are some formation months of the period; all of
+    them when not given. Raises as :func:`studies` does.
+    """
     config = config or load_config()
     return [
         study.unit_name(trial)
@@ -259,11 +293,14 @@ def signal_units(
     config: Config | None = None,
     months: Iterable[int] | None = None,
 ) -> list[str]:
-    """``<arm>/<protocol>/<universe>/<month>``, IG first, then by month.
+    """The unit names of an arm's signals, IG first, then by month.
 
-    ``protocol`` is ``a`` or ``b``. L0 has none: its units are ``l0/month/...``
-    whichever of ``a``, ``b`` or ``month`` is asked for. ``months`` are some of
-    the formation months of ``period``; all of them when not given.
+    A name is ``<arm>/<protocol>/<universe>/<month>``. ``arm`` is a model or a
+    variant and ``protocol`` is ``a`` or ``b``. L0 has none: its units are
+    ``l0/month/...`` whichever of ``a``, ``b`` or ``month`` is asked for. ``period``
+    is ``development`` or ``holdout``, ``config`` defaults to the settings file and
+    ``months`` are some of the formation months of the period; all of them when not
+    given. Raises :class:`ValueError` for another protocol or month.
     """
     protocol = _protocol(arm, protocol)
     wanted = _months(period, config or load_config(), months)
@@ -308,10 +345,12 @@ def stage(
 ) -> tuple[Path, Key]:
     """The root folder and key of a stage named in ``signals.json`` or ``variants.json``.
 
-    ``signals.json`` comes first. The files are read from ``listing_dir``, by
-    default ``results/dev`` (or ``holdout``) of the repository. A root is relative
-    to the box's ``out``
-    folder, two levels above ``job_dir``, which is ``$CVML_OUT`` when not given.
+    ``name`` is the stage and ``period`` is ``development`` or ``holdout``.
+    ``signals.json`` comes first. The files are read from ``listing_dir``, by default
+    ``results/dev`` (or ``holdout``) of the repository. A root is relative to the
+    ``out`` folder of the computing machine, two levels above ``job_dir``, which is
+    ``$CVML_OUT`` when not given. Raises :class:`ValueError` when no file names the
+    stage or there is no job folder, and :class:`OSError` without ``signals.json``.
     """
     for listing in _listings(period, listing_dir):
         if name in listing["stages"]:
@@ -322,7 +361,14 @@ def stage(
 def load_inputs(
     period: str, *, listing_dir: Path | None = None, job_dir: Path | None = None
 ) -> Inputs:
-    """The tables of stage ``inputs``, by the key in ``signals.json``."""
+    """The tables of stage ``inputs``, the ones every model was fitted from.
+
+    ``period`` is ``development`` or ``holdout``. ``listing_dir`` and ``job_dir``
+    are as for :func:`stage`. Needs the saved units of the long run; only their key
+    is in the repository. Returns :class:`Inputs`, without any return. Raises what
+    :func:`stage` raises, and :class:`~cvml.checkpoint.CheckpointError` when the unit
+    is missing or altered.
+    """
     return _read_inputs(*stage(_INPUTS, period, listing_dir=listing_dir, job_dir=job_dir))
 
 
@@ -337,10 +383,16 @@ def load_signals(
 ) -> pl.DataFrame:
     """``cusip``, ``month`` and ``signal`` of an arm, both universes together.
 
+    ``arm`` is a model or a variant, ``protocol`` is ``a`` or ``b`` (L0 takes either,
+    or ``month``) and ``period`` is ``development`` or ``holdout``. ``month`` in the
+    result is the formation month and ``signal`` the actual target minus the
+    predicted one, in log spread: high means cheap.
+
     The arm is looked for in ``signals.json``, then in ``variants.json``. Every
     formation month of the period must be finished under the key named there, or
-    :class:`cvml.checkpoint.CheckpointError` is raised; ``months`` asks for some
-    of them only. For ``listing_dir`` and ``job_dir`` see :func:`stage`.
+    :class:`cvml.checkpoint.CheckpointError` is raised; ``months`` asks for some of
+    them only. For ``listing_dir`` and ``job_dir`` see :func:`stage`. Raises
+    :class:`ValueError` for an arm that no file lists.
     """
     units = signal_units(arm, protocol, period, months=months)
     wanted = f"{arm}/{_protocol(arm, protocol)}"
@@ -383,7 +435,7 @@ def _entry(listing: dict[str, Any], name: str, job_dir: Path | None) -> tuple[Pa
 
 
 def _out_folder(job_dir: Path) -> Path:
-    """The box's ``out`` folder: a job folder is ``out/<task>/<commit12>``."""
+    """The box's ``out`` folder: a job folder is ``out/<name>/<commit12>``."""
     return job_dir.resolve().parents[1]
 
 
@@ -397,9 +449,12 @@ def _read_inputs(root: Path, key: Key) -> Inputs:
 def fit_table(signal: pl.DataFrame, inputs: Inputs, arm: str, protocol: str) -> pl.DataFrame:
     """How well an arm explains the spread, month by month and universe.
 
-    ``signal`` has ``cusip``, ``month`` and ``signal``, the target minus the
-    average prediction. Returns ``arm``, ``protocol``, ``universe``, ``month``,
-    ``rows``, ``r2`` and ``mse``, the mean squared signal.
+    ``signal`` has ``cusip``, ``month`` and ``signal``, the target minus the average
+    prediction, and ``inputs`` is that of :func:`load_inputs`. ``arm`` and
+    ``protocol`` are written into the table. Returns ``arm``, ``protocol``,
+    ``universe``, ``month`` (formation month), ``rows``, ``r2`` and ``mse``, the mean
+    squared signal (in squared log spread). Raises
+    :class:`~cvml.data.calendar.RowAccountError` for a signal without a target.
     """
     known = inputs.keys.select("cusip", "month", "hy").with_columns(inputs.target["y"])
     joined = signal.join(known, on=["cusip", "month"], how="left", validate="1:1")
@@ -447,10 +502,16 @@ def run(
 ) -> int:
     """Run the stages under ``job_dir/run`` and write the results; 0 when all is complete.
 
-    ``panel_file`` and ``stock_file`` name other raw tables than the pinned ones,
-    for the artificial panel; then ``derived`` says where the panel built from
-    them is kept. ``worker`` starts a worker process. ``models`` are the tuned
-    models beside L0 (M2 needs L1), and ``net_device`` is where M2 is trained.
+    ``period`` is ``development`` or ``holdout``, ``job_dir`` the job folder,
+    ``commit`` the commit id of the code and ``months`` some formation months (all
+    when not given). ``panel_file`` and ``stock_file`` name other raw tables than the
+    pinned ones, for the artificial panel; then ``derived`` says where the panel
+    built from them is kept. ``worker`` starts a worker process. ``models`` are the
+    tuned models beside L0 (M2 needs L1), and ``net_device`` is where M2 is trained.
+
+    Returns 1 when the raw files do not verify or a stage fails. Raises
+    :class:`ValueError` for only one of the two files or months outside the period,
+    and what :func:`check_period` raises.
     """
     check_period(period)
     config = load_config()
@@ -918,7 +979,12 @@ _WORKERS = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """The run, or with ``--worker <spec> <task file>`` one worker of it."""
+    """The run, or with ``--worker <spec> <task file>`` one worker of it.
+
+    ``argv`` are the arguments, by default those of the command line: ``--period``
+    and ``--month YYYY-MM``. A run needs ``CVML_OUT`` and ``CVML_COMMIT``. Returns
+    the exit code of :func:`run`, or 0 for a worker.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if argv[:1] == ["--worker"]:

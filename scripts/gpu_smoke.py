@@ -1,6 +1,6 @@
 """Train a tiny net on the GPU. The exit code is 0 only if that works.
 
-scripts/box run <task> --gpu -- python scripts/gpu_smoke.py
+scripts/box run <name> --gpu -- python scripts/gpu_smoke.py
 """
 
 import math
@@ -13,11 +13,13 @@ STEPS = 200
 
 
 def fail(reason: str) -> int:
+    """Print why the test failed, from ``reason``, and return the exit code 1."""
     print(f"gpu smoke test FAILED: {reason}", file=sys.stderr)
     return 1
 
 
 def main() -> int:
+    """Train the tiny net; the exit code is 0 only if the loss falls on the GPU."""
     try:
         import torch
     except ImportError as error:

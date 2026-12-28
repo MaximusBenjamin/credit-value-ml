@@ -29,7 +29,11 @@ _DECIMAL = re.compile(r"[+-]?(\d+\.\d*([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?|\d+[e
 
 
 def difference(one: str | None, other: str | None) -> float | None:
-    """|a - b| / max(1, |a|, |b|) of two decimal numbers, None when the cells are not both one."""
+    """``|a - b| / max(1, |a|, |b|)`` of two decimal numbers, or None.
+
+    ``one`` and ``other`` are the texts of two cells. None when they are not both
+    finite decimal numbers.
+    """
     if not (one and other and _DECIMAL.fullmatch(one) and _DECIMAL.fullmatch(other)):
         return None
     a, b = float(one), float(other)
@@ -45,7 +49,13 @@ def _shown(cell: str | None) -> str:
 def compare_file(
     one: Path, other: Path, tolerance: float, leave_out: set[str]
 ) -> tuple[float, list[str], set[str]]:
-    """The largest difference of two numbers, every place that fails, and the columns left out."""
+    """Compare two CSV files cell by cell.
+
+    ``one`` and ``other`` are the files, ``tolerance`` is the largest difference of
+    two numbers that counts as the same and ``leave_out`` names columns not to
+    compare. Returns the largest difference of two numbers, one message per place
+    that fails, and the columns left out. A file that can not be read is a failure.
+    """
     tables = []
     for path in (one, other):
         try:
@@ -84,6 +94,11 @@ def _tolerance(text: str) -> float:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Compare two folders; the exit code is 0 when everything compared agrees.
+
+    ``argv`` are the arguments, by default those of the command line. Returns 1 when
+    something differs; wrong arguments exit with 2.
+    """
     parser = argparse.ArgumentParser(description="Compare two folders of result tables.")
     parser.add_argument("folders", nargs=2, type=Path, metavar="folder")
     parser.add_argument("--tolerance", type=_tolerance, required=True)

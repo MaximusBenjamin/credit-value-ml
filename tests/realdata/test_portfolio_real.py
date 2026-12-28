@@ -1,4 +1,4 @@
-"""C09 and C27 on the real panel, and the portfolio identities behind them.
+"""Defaults and turnover on the real panel, and the portfolio identities behind them.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The holdout stays closed: spreads and durations are read for months up

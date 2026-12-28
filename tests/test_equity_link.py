@@ -1,4 +1,4 @@
-"""C13, C14 and C16 and the coverage table on invented tables."""
+"""The link to the stock file and the coverage table, on invented tables."""
 
 import logging
 from datetime import datetime

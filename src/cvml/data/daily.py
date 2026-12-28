@@ -76,16 +76,26 @@ _log = logging.getLogger(__name__)
 
 
 def raw_daily_path() -> Path:
-    """The daily panel in the raw data folder."""
+    """Where the raw daily panel lies in the raw data folder.
+
+    The file need not exist. Raises :class:`~cvml.data.manifest.ManifestError` for a
+    malformed manifest.
+    """
     return default_dir() / load_manifest()["stage1_daily_panel_2026.parquet"].path
 
 
 def half_spreads(panel: pl.DataFrame) -> pl.DataFrame:
-    """One half-spread per row of the panel, never missing and never negative.
+    """The half-spread paid to trade each bond-month, never missing and never negative.
 
-    Columns ``cusip``, ``date``, ``month``, ``half_spread`` and ``cost_rule``
-    (one of :data:`COST_RULES`), in the order of the input. Raises when a month
-    and universe has no valid spread at all.
+    ``panel`` needs ``cusip``, ``date``, ``month``, ``hy``, ``spd_rel`` (relative
+    bid-ask spread, a fraction of the price), ``fce_val`` (thousand dollars) and
+    ``tmat`` (years).
+
+    Returns ``cusip``, ``date``, ``month``, ``half_spread`` (a fraction of the
+    price) and ``cost_rule``, in the order of the input. ``cost_rule`` is one of
+    :data:`COST_RULES`: ``own`` for the bond's own spread, else the group whose
+    median was taken. Raises :class:`ValueError` when a month and universe has no
+    valid spread at all.
     """
     universe = ("month", "hy")
     rank = pl.col("fce_val").rank("min").over(universe)
@@ -135,10 +145,19 @@ def period_spreads(
 ) -> pl.DataFrame:
     """The credit spread, duration and convexity at both ends of each row's return.
 
-    One row per panel row, in the order of the input: ``cusip``, ``date``,
-    ``month``, ``dt_s``, ``dt_e`` and ``cs_``, ``mod_dur_`` and ``convexity_``
-    with ``s`` (start, on ``dt_s``) and ``e`` (end, on ``dt_e``). Null where the
-    daily panel has no value, and for a locked day.
+    ``panel`` needs ``cusip``, ``date``, ``month``, ``dt_s`` and ``dt_e``. ``path``
+    is a daily panel file with ``cusip_id``, ``trd_exctn_dt``, ``credit_spread``,
+    ``mod_dur`` and ``convexity``; by default the pinned one. ``config`` gives the
+    end of the development period, for the holdout lock.
+
+    Returns one row per panel row, in the order of the input: ``cusip``, ``date``,
+    ``month``, ``dt_s``, ``dt_e`` and ``cs_s``, ``cs_e`` (decimals per year),
+    ``mod_dur_s``, ``mod_dur_e`` (years), ``convexity_s``, ``convexity_e`` (years
+    squared). ``s`` is the start, on ``dt_s``, and ``e`` the end, on ``dt_e``. Null
+    where the daily panel has no value, and for a locked day.
+
+    Raises :class:`ValueError` for a missing identifier or price day, or a repeated
+    bond-day in the daily panel.
     """
     config = config or load_config()
     keys = _ends_of(panel)
@@ -164,10 +183,16 @@ def period_spreads(
 
 
 def spread_coverage(panel: pl.DataFrame, path: Path | None = None) -> pl.DataFrame:
-    """Counts of rows with a credit spread in the daily panel, by year, all years.
+    """How many bond-months have a credit spread in the daily panel, by year.
 
-    Columns ``year``, ``bond_months``, ``found_start``, ``found_end`` and
-    ``found_both``. Only counts leave this function.
+    ``panel`` needs ``cusip``, ``date``, ``month``, ``dt_s`` and ``dt_e``. ``path``
+    is a daily panel file with ``cusip_id``, ``trd_exctn_dt`` and
+    ``credit_spread``; by default the pinned one.
+
+    Returns ``year``, ``bond_months``, ``found_start``, ``found_end`` and
+    ``found_both``, all counts. Only counts leave this function, so it covers every
+    year. Raises :class:`ValueError` for a missing identifier or price day, or a
+    repeated bond-day in the daily panel.
     """
     keys = _ends_of(panel)
     days = _read_days(path, _wanted(keys), ("credit_spread",))
@@ -199,18 +224,24 @@ def next_prices(
 ) -> pl.DataFrame:
     """Each bond's first price after ``dt_e``, and the price return up to it.
 
-    ``rows`` has ``cusip``, ``month`` and ``dt_e``. One row out per row in, in
-    their order: ``cusip``, ``month``, ``outcome``, ``price_day`` and ``ret``.
+    ``rows`` needs ``cusip``, ``month`` (month index) and ``dt_e``. ``months`` is
+    how many calendar months after ``month`` a price may come and still count.
+    ``path`` is a daily panel file with ``cusip_id``, ``trd_exctn_dt``, ``pr``,
+    ``prfull`` and ``accall``; by default the pinned one. ``config`` gives the end
+    of the development period.
 
-    ``outcome`` is ``found`` (the first later price is at most ``months`` calendar
-    months after ``month``), ``late`` (it comes after that), ``never`` (those
-    months are over and there is no later price) or ``open_end`` (they are not
-    over and there is no price yet). ``ret`` is given for ``found`` only: the
-    change of ``pr + accall``, so with coupons, over ``prfull`` on ``dt_e``. It is
-    null when the daily panel has no price on ``dt_e``.
+    Returns one row per input row, in their order: ``cusip``, ``month``,
+    ``outcome``, ``price_day`` and ``ret``. ``outcome`` is ``found`` (the first later
+    price is at most ``months`` months after ``month``), ``late`` (it comes after
+    that), ``never`` (those months are over and there is no later price) or
+    ``open_end`` (they are not over and there is no price yet). ``ret`` is a decimal
+    over the whole stretch, not per month, given for ``found`` only: the change of
+    ``pr + accall``, so with coupons, over ``prfull`` on ``dt_e``. It is null when
+    the daily panel has no price on ``dt_e``.
 
     While the holdout is closed no day after the development period is read, so
-    "over" and "no later price" are as of the last day read.
+    "over" and "no later price" are as of the last day read. Raises
+    :class:`ValueError` if ``cusip``, ``month`` or ``dt_e`` is missing.
     """
     config = config or load_config()
     keys = rows.select(pl.col("cusip").cast(pl.String), "month", pl.col("dt_e").cast(pl.Date))
@@ -285,8 +316,10 @@ def next_prices(
 def dealer_spread_by_year(path: Path | None = None) -> pl.DataFrame:
     """The median relative dealer bid-ask spread of each year, in basis points.
 
-    Over every bond-day with both a bid and an ask: ``(ask - bid) / mid``.
-    Columns ``year``, ``bond_days`` and ``dealer_spread_bp``.
+    Taken over every bond-day with both a bid and an ask: ``(ask - bid) / mid``, the
+    full spread. ``path`` is a daily panel file with ``trd_exctn_dt``, ``prc_bid``
+    and ``prc_ask``; by default the pinned one. Returns ``year``, ``bond_days`` and
+    ``dealer_spread_bp``. It is a median over all bonds, so it covers every year.
     """
     bid, ask = (pl.col(name).cast(pl.Float64).fill_nan(None) for name in ("prc_bid", "prc_ask"))
     return (
@@ -309,10 +342,12 @@ def estimate_convexity(
     """Modified duration (years) and convexity (years squared) from price and yield.
 
     The bond repays 100 in ``maturity`` years and pays a level coupon until then,
-    chosen so that its cash flows at yield ``ytm`` are worth ``price_full``. Both
-    measures are finite differences of that value in the yield. The number of
-    payments a year is 2 unless the two durations say otherwise
-    (``mac_dur = mod_dur * (1 + ytm / payments)``).
+    chosen so that its cash flows at yield ``ytm`` (decimal per year) are worth
+    ``price_full`` (per 100 of face value). Both measures are finite differences of
+    that value in the yield. ``mod_dur`` and ``mac_dur`` are the published modified
+    and Macaulay durations in years; they are used only to tell the number of
+    payments a year, which is 2 unless ``mac_dur = mod_dur * (1 + ytm / payments)``
+    says otherwise.
     """
     payments = 2
     if ytm > 0 and abs(mac_dur - mod_dur * (1 + ytm / 2)) > _DURATION_ROUNDING:
@@ -341,11 +376,18 @@ def convexity_check(
     bonds: int = 1000,
     config: Config | None = None,
 ) -> pl.DataFrame:
-    """The convexity column beside the estimate, on non-callable bonds.
+    """The published convexity beside the estimate, on non-callable bonds.
 
-    One ``dt_e`` of each of ``bonds`` bonds, all in the development period, chosen
-    by a seeded hash. Columns ``cusip``, ``day``, ``mod_dur``, ``convexity``,
-    ``estimated_mod_dur`` and ``estimated_convexity``.
+    ``panel`` needs ``cusip``, ``call``, ``ret_type`` and ``dt_e``. ``path`` is a
+    daily panel file with ``cusip_id``, ``trd_exctn_dt``, ``prfull``, ``ytm``,
+    ``bond_maturity``, ``mod_dur``, ``mac_dur`` and ``convexity``; by default the
+    pinned one. ``bonds`` is how many bonds to take. ``config`` gives the seed and
+    the end of the development period.
+
+    Takes one ``dt_e`` of each bond, chosen by a seeded hash, all in the
+    development period. Returns ``cusip``, ``day``, ``mod_dur``, ``convexity``,
+    ``estimated_mod_dur`` and ``estimated_convexity`` (durations in years,
+    convexities in years squared); fewer rows if fewer bonds qualify.
     """
     config = config or load_config()
     development_end = config.periods.development.last.index
@@ -398,10 +440,30 @@ def convexity_check(
 
 
 def cost_summary(panel: pl.DataFrame, path: Path | None = None) -> pl.DataFrame:
-    """One row per year: dealer spreads, half-spreads used and spreads found.
+    """Trading costs and the coverage of spreads, one row per calendar year.
 
-    Aggregates over all bonds, so every year is covered. ``share_*`` are shares
-    of the year's bond-months.
+    ``panel`` is the table of :func:`~cvml.data.panel.load_panel`, or one with
+    ``cusip``, ``date``, ``month``, ``hy``, ``spd_rel``, ``fce_val``, ``tmat``,
+    ``dt_s`` and ``dt_e``. ``path`` is a daily panel file with ``cusip_id``,
+    ``trd_exctn_dt``, ``credit_spread``, ``prc_bid`` and ``prc_ask``; by default the
+    pinned one.
+
+    Returns, sorted by year:
+
+    - ``year``;
+    - ``bond_days``: bond-days with a dealer bid and ask;
+    - ``dealer_spread_bp``: median full bid-ask spread of those days, basis points;
+    - ``bond_months``: rows of ``panel``;
+    - ``share_own``, ``share_cell``, ``share_month_universe_maturity``,
+      ``share_month_universe``: shares of the bond-months (0 to 1) whose half-spread
+      came from each rule of :data:`COST_RULES`;
+    - ``half_spread_ig_bp``, ``half_spread_hy_bp``: median half-spread used, basis
+      points;
+    - ``found_both``: bond-months with a credit spread at both ends;
+    - ``share_spread_both_ends``: that count over ``bond_months``.
+
+    These are aggregates over all bonds, so every year is covered. Raises
+    :class:`ValueError` as :func:`half_spreads` and :func:`spread_coverage` do.
     """
     costs = half_spreads(panel).with_columns(hy=panel["hy"])
     rule, half = pl.col("cost_rule"), pl.col("half_spread") * 1e4
@@ -433,7 +495,13 @@ def cost_summary(panel: pl.DataFrame, path: Path | None = None) -> pl.DataFrame:
 
 
 def main() -> None:
-    """Write ``cost_summary.csv``, below ``$CVML_OUT`` in a job, and print the checks."""
+    """Write ``cost_summary.csv`` and print two checks of the daily panel.
+
+    The file goes to ``results/`` below ``$CVML_OUT`` in a job, else in this
+    repository. Prints the share of rows with a spread at both ends and the
+    comparison of :func:`convexity_check`. Needs the raw files and ``$CVML_COMMIT``.
+    It uses the Unix module ``resource`` to print the peak memory.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     panel = load_panel()
     summary = cost_summary(panel)

@@ -22,13 +22,14 @@ from the benchmark.
 
 **Who can be held.** Any ranked bond with ``mcap_e`` can be bought, in the
 benchmark or not. A held bond whose row is not in default but not eligible is
-carried for at most :data:`~cvml.portfolio.sorts.CARRY_MONTHS` months in a row:
-it can be kept or sold, never increased, and keeps its last known rank,
-duration and spread. A ranked bond without ``mcap_e`` can be kept or sold too.
-The limits hold for both kinds, and neither is in the benchmark, so one that
-weighs more than :data:`BOND_LIMIT` is cut to it. Every other held bond is a
-forced exit: in default, without a row, carried long enough, eligible without a
-signal, or moved to the other universe.
+first carried, also if its row now belongs to the other universe, for at most
+:data:`~cvml.portfolio.sorts.CARRY_MONTHS` months in a row: it can be kept or
+sold, never increased, and keeps its last known rank, duration and spread. A
+ranked bond without ``mcap_e`` can be kept or sold too. The limits hold for both
+kinds, and neither is in the benchmark, so one that weighs more than
+:data:`BOND_LIMIT` is cut to it. Every other held bond is a forced exit: in
+default, without a row, carried long enough, eligible without a signal, or
+eligible in the other universe.
 
 **Limits**, against the benchmark: see the constants. Turnover counts one way and
 forced exits come on top of its limit. When no weights satisfy all limits, only
@@ -89,7 +90,7 @@ __all__ = [
 
 # Smallest face amount of a benchmark bond, in thousand dollars.
 BENCHMARK_FACE = {"ig": 300_000, "hy": 250_000}
-# Each limit is a distance from the benchmark, fixed by the study plan.
+# Each limit is a distance from the benchmark, fixed before any result.
 DURATION_LIMIT = 0.25  # years, either way
 DTS_LIMIT = 0.05  # share of the benchmark's DTS, either way
 INDUSTRY_LIMIT = 0.05  # weight of each industry, either way
@@ -192,7 +193,13 @@ class Solution:
 
 
 def solve(month: Month) -> Solution:
-    """The weights of one month. Raises when the limits cannot be met at any turnover."""
+    """The weights of one universe at one formation month.
+
+    ``month`` is the :class:`Month` problem. Returns a :class:`Solution`: the weight
+    of each bond, and whether the turnover limit had to be raised. Raises
+    :class:`ValueError` when no bond can be held or the limits cannot be met at any
+    turnover, and :class:`RuntimeError` when the solver fails.
+    """
     can = np.flatnonzero(month.upper > 0)
     if not can.size:
         raise ValueError("no bond can be held")
@@ -291,7 +298,14 @@ class Book:
 
 
 def prepare(panel: pl.DataFrame, config: Config | None = None) -> Book:
-    """``panel`` is the **whole** output of :func:`cvml.data.panel.load_panel`."""
+    """The panel made ready for :func:`long_only`.
+
+    ``panel`` is the **whole** output of :func:`cvml.data.panel.load_panel`: it needs
+    what :func:`cvml.portfolio.sorts.prepare` reads, and ``ff17num``, ``fce_val``,
+    ``permno`` and ``issuer_cusip``. ``config`` defaults to the settings file.
+    Returns a :class:`Book`. Raises what :func:`cvml.portfolio.sorts.prepare` and
+    :func:`cvml.models.protocol.issuer_groups` raise.
+    """
     base = sorts.prepare(panel, config or load_config())
     issuer = issuer_groups(panel)
     codes = issuer.unique().sort()
@@ -334,7 +348,11 @@ class LongOnly:
     skipped: pl.DataFrame
 
     def active(self, universe: str) -> pl.DataFrame:
-        """``month`` and ``ret``, the net active return."""
+        """``month`` and ``ret``, the net active return of one universe.
+
+        ``universe`` is ``ig`` or ``hy``; another one raises :class:`ValueError`. The
+        return is a decimal per month: the portfolio after costs minus the benchmark.
+        """
         if universe not in sorts.UNIVERSES:
             raise ValueError(f"unknown universe: {universe}")
         return self.monthly.filter(universe=universe).select("month", ret="active")
@@ -389,11 +407,16 @@ class _Output:
 
 
 def long_only(book: Book, signal: pl.DataFrame) -> LongOnly:
-    """The long-only portfolios of ``signal`` in both universes.
+    """The long-only portfolios of one signal, in both universes.
 
-    ``signal`` has ``cusip``, ``month`` (the formation month) and ``signal``, one
-    row per bond-month of the panel at most; high means cheap. A missing value
-    means no signal. NaN and infinite values raise.
+    ``book`` comes from :func:`prepare`. ``signal`` has ``cusip``, ``month`` (the
+    formation month) and ``signal``, one row per bond-month of the panel at most;
+    high means cheap, and a missing value means no signal.
+
+    Returns a :class:`LongOnly`; its returns, costs, turnover and weights are
+    decimals per month, stated in the return month. Raises :class:`ValueError` for a
+    NaN or infinite signal, a bond-month the panel does not have, or a month in which
+    the limits cannot be met or no bond has a return.
     """
     table = signal.select(
         pl.col("cusip").cast(pl.String),
@@ -612,20 +635,25 @@ def _distances(problem: Month, weight: Floats) -> dict[str, float]:
 
 
 def report(results: Mapping[str, LongOnly], parts: pl.DataFrame, config: Config) -> pl.DataFrame:
-    """One row per arm and universe, the table of the study's first secondary question.
+    """One row per arm and universe: the long-only table.
 
-    ``active_return`` and ``tracking_error`` are per year, ``information_ratio``
-    is their ratio, ``turnover`` the mean one-way turnover a month,
-    ``active_share`` the mean distance from the benchmark, ``cost`` the yearly
-    cost and ``relaxed_months`` the months with a raised turnover limit.
-    ``carry``, ``spread_change``, ``default_missing`` and ``unexplained`` are the
-    yearly parts of the gross active return, from ``parts``, the table of
-    :func:`cvml.evaluate.decompose.bond_parts`; together, less ``cost``, they are
+    ``results`` maps an arm's name to its :class:`LongOnly`. ``parts`` is the table
+    of :func:`cvml.evaluate.decompose.bond_parts` and ``config`` the settings.
+
+    Returns ``arm``, ``universe``, ``months``; ``active_return`` and
+    ``tracking_error`` (decimals per year) and their ratio, ``information_ratio``;
+    ``turnover`` (mean one-way, a month), ``active_share`` (mean distance from the
+    benchmark weights), ``cost`` (decimal per year) and ``relaxed_months``;
+    ``carry``, ``spread_change``, ``default_missing`` and ``unexplained``, the yearly
+    parts of the gross active return, which together, less ``cost``, are
     ``active_return``.
+
     Every arm but ``l1`` and :data:`NO_SIGNAL` is also compared with ``l1``, when
-    that is given:
-    ``ir_gap`` is its information ratio minus that of ``l1``, tested by
-    :func:`cvml.evaluate.compare.sharpe_difference` on the net active returns.
+    that is given: ``ir_gap`` is its information ratio minus that of ``l1``, with
+    ``standard_error``, ``t_stat``, ``p_value``, ``ci_low``, ``ci_high`` and
+    ``smallest_detectable_edge`` from
+    :func:`cvml.evaluate.compare.sharpe_difference` on the net active returns. Those
+    cells are empty in the other rows.
     """
     rows = []
     for arm, result in results.items():
@@ -675,7 +703,14 @@ def main(
     listing_dir: Path | None = None,
     job_dir: Path | None = None,
 ) -> int:
-    """Write ``longonly.csv``: every model and the portfolio without a signal."""
+    """Write ``longonly.csv``: every model and the portfolio without a signal.
+
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds ``signals.json`` and ``job_dir`` is the job folder; both
+    default to those of the run. Needs the saved signals, the raw files and
+    ``$CVML_COMMIT``. Returns the exit code, 0. Raises what :func:`long_only` and
+    :func:`~cvml.run_signals.load_signals` raise.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.portfolio.longonly")
     add_period_argument(parser)

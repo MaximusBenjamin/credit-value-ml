@@ -128,6 +128,12 @@ class M1:
             self.params["multi_strategy"] = "one_output_per_tree"
 
     def fit(self, X: Floats, y: Floats, w: Floats) -> Self:
+        """Fit on ``X``, ``y`` and row weights ``w``; return the model itself.
+
+        ``y`` has one value per row, or four columns of 0 and 1 for the ordinal loss.
+        Raises :class:`ValueError` for bad inputs, and :class:`RuntimeError` if a GPU was
+        asked for and none was used.
+        """
         self._check_inputs(X)
         _check_target(self.loss, len(X), y, w)
         data = xgboost.QuantileDMatrix(

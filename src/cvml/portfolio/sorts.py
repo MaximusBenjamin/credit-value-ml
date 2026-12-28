@@ -64,7 +64,7 @@ __all__ = [
     "prepare",
 ]
 
-# The longest a bond that cannot be ranked stays in its leg (study plan, universe).
+# The longest a bond that cannot be ranked stays in its leg.
 CARRY_MONTHS = 3
 # The names of the two universes and the value of ``hy`` in each.
 UNIVERSES = {"ig": False, "hy": True}
@@ -166,9 +166,13 @@ class Backtest:
     skipped: pl.DataFrame
 
     def returns(self, universe: str, measure: str = "ret", multiplier: float = 1.0) -> pl.DataFrame:
-        """``month`` and ``ret``: the net return at ``multiplier`` times the costs.
+        """``month`` (the return month) and ``ret``, the net return of one universe.
 
-        ``measure`` is one of :data:`RETURN_MEASURES`. Multiplier 0 is gross.
+        ``universe`` is ``ig`` or ``hy``. ``measure`` is one of
+        :data:`RETURN_MEASURES`: ``ret`` over Treasuries, ``ret_rf`` over the risk-free
+        rate, ``ret_bgn`` the return that starts in the next month. ``multiplier`` is how
+        many times the measured costs are taken off; 0 is gross. Returns are decimals per
+        month. Raises :class:`ValueError` for another universe or measure.
         """
         if measure not in RETURN_MEASURES:
             raise ValueError(f"unknown return measure: {measure}")
@@ -179,7 +183,11 @@ class Backtest:
         return pl.DataFrame({"month": rows["month"], "ret": net})
 
     def costs(self, universe: str, multiplier: float = 1.0) -> pl.DataFrame:
-        """``month`` and ``cost`` at ``multiplier`` times the measured half-spreads."""
+        """``month`` and ``cost`` of one universe at a multiple of the measured half-spreads.
+
+        ``universe`` is ``ig`` or ``hy`` and ``multiplier`` the multiple. Costs are
+        decimals per month. Raises :class:`ValueError` for another universe.
+        """
         return self._of(universe).select("month", cost=pl.col("cost") * multiplier)
 
     def _of(self, universe: str) -> pl.DataFrame:
@@ -189,11 +197,19 @@ class Backtest:
 
 
 def prepare(panel: pl.DataFrame, config: Config | None = None) -> Book:
-    """Join next month's return and the half-spread to the **whole** panel.
+    """The panel made ready for :func:`backtest`.
 
     ``panel`` is the output of :func:`cvml.data.panel.load_panel`, every row of it:
-    a bond that defaults next month has an ineligible next row, and leaving that
-    row out would lose its loss.
+    a bond that defaults next month has an ineligible next row, and leaving that row
+    out would lose its loss. It needs ``cusip``, ``date``, ``month``, ``hy``,
+    ``eligible``, ``ret_type``, ``cs``, ``md_dur``, ``mcap_e``, the return columns
+    (``ret_vw``, ``ret_vw_bgn``, ``tret``, ``rfret``) and what
+    :func:`~cvml.data.daily.half_spreads` reads. ``config`` defaults to the settings
+    file.
+
+    Returns a :class:`Book`: next month's return and the half-spread joined to every
+    row that has a return month. Raises :class:`ValueError` for a return without the
+    Treasury or risk-free return to set it against.
     """
     config = config or load_config()
     keys = panel.select(pl.col("cusip").cast(pl.String), "month")
@@ -265,12 +281,20 @@ def backtest(
     neutral: bool = True,
     weighting: Literal["value", "equal"] = "value",
 ) -> Backtest:
-    """The long-short portfolios of ``signal`` in both universes.
+    """The monthly long-short portfolios of one signal, in both universes.
 
-    ``signal`` has ``cusip``, ``month`` (the formation month) and ``signal``, one
-    row per bond-month of the panel at most; high means cheap. A missing value
-    means no signal. NaN and infinite values raise. ``neutral=False`` sorts on
-    the signal as given.
+    ``book`` comes from :func:`prepare`. ``signal`` has exactly ``cusip``, ``month``
+    (the formation month) and ``signal``, at most one row per bond-month of the
+    panel; high means cheap, and a missing value means no signal. ``neutral=False``
+    sorts on the signal as given, without the DTS step. ``weighting`` is ``value``
+    (by ``mcap_e``) or ``equal``.
+
+    Returns a :class:`Backtest`. Its returns, costs and turnover are decimals per
+    month, stated in the return month.
+
+    Raises :class:`ValueError` for another weighting, other columns, a repeated or
+    unknown bond-month, a NaN or infinite signal, or a leg without a bond or a
+    return.
     """
     if weighting not in ("value", "equal"):
         raise ValueError(f"unknown weighting: {weighting}")
@@ -289,11 +313,12 @@ def backtest(
 
 
 def factors(book: Book) -> pl.DataFrame:
-    """The credit market and carry factors of each universe, gross, over Treasuries.
+    """The credit market and carry factors of each universe, before costs.
 
-    Columns ``month`` (return month), ``universe``, ``factor`` and ``ret``.
-    ``market`` is every eligible bond, weighted by ``mcap_e``. ``carry`` is the
-    top minus the bottom quintile sorted on ``cs``, not neutralised, built by
+    ``book`` comes from :func:`prepare`. Returns ``month`` (the return month),
+    ``universe``, ``factor`` and ``ret``, a decimal per month over Treasuries.
+    ``market`` is every eligible bond, weighted by ``mcap_e``. ``carry`` is the top
+    minus the bottom quintile sorted on ``cs``, not neutralised, built by
     :func:`backtest` and so with its carried bonds.
     """
     rows = book.rows.filter("eligible")

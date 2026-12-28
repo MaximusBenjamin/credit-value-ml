@@ -4,8 +4,7 @@ Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The quick tests make the inputs and L0 for one month. With
 ``CVML_REAL_RUN`` set, in a job started with ``--gpu --heavy``, every model and
 stage runs for the last formation month of the development period, which takes
-hours; it reports the time and memory of each stage and recomputes some units
-(C97).
+hours; it reports the time and memory of each stage and recomputes some units.
 """
 
 import json

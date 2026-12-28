@@ -2,8 +2,8 @@
 
 Secondary question 7 of the study. :func:`compare_arms` puts the signal of every
 arm through the one path to a return (:func:`cvml.portfolio.sorts.backtest`) and
-reads the gaps in Sharpe ratio against the reading table of the study plan. All
-Sharpe ratios are net of costs and per year.
+reads the gaps in Sharpe ratio against the readings of :data:`READINGS`, fixed
+before any result. All Sharpe ratios are net of costs and per year.
 
 M1-class against M1 is the only gap that is tested, and the correction over the
 family of secondary tests is not made here. The other gaps explain it: they come
@@ -59,7 +59,7 @@ GAPS = (
     ("m1-class", "m1-rank"),
     ("m2-class", "m2-squared"),
 )
-# The lines of the reading table of the study plan; exactly one fits.
+# The lines of the reading table; exactly one fits.
 READINGS = {
     "no_evidence": (
         "No evidence that classes help. A gain of up to {upper:.2f} in yearly Sharpe ratio "
@@ -112,10 +112,11 @@ class Classification:
 def m1_rank(signal: pl.DataFrame, target: pl.DataFrame, seed: int) -> pl.DataFrame:
     """The signal of M1-rank, from that of M1.
 
-    ``signal`` is M1's (``cusip``, ``month``, ``signal`` = actual minus
-    predicted) and ``target`` has ``cusip``, ``month``, ``hy`` and ``y``, what M1
-    was fitted to. The residual is ranked among the bonds of the same fifth of
-    predicted spread (:func:`cvml.models.ordinal.conditional_rank`).
+    ``signal`` is M1's (``cusip``, ``month``, ``signal`` = actual minus predicted)
+    and ``target`` has ``cusip``, ``month``, ``hy`` and ``y``, what M1 was fitted to.
+    The residual is ranked among the bonds of the same fifth of predicted spread
+    (:func:`cvml.models.ordinal.conditional_rank`), with ``seed`` for ties. Returns
+    ``cusip``, ``month`` and ``signal``, between 0 and 1.
     """
     wanted = _text_keys(target.select(*_KEYS, "hy", "y"))
     rows = _text_keys(signal).join(
@@ -130,7 +131,8 @@ def m1_rank(signal: pl.DataFrame, target: pl.DataFrame, seed: int) -> pl.DataFra
 def reading(intervals: Mapping[tuple[str, str], tuple[float, float]]) -> str:
     """The line of the reading table that fits: a key of :data:`READINGS`.
 
-    ``intervals`` maps a gap of :data:`GAPS` to the two ends of its interval.
+    ``intervals`` maps each gap of :data:`GAPS`, a pair of arms, to the two ends of
+    its interval in yearly Sharpe ratio.
     """
 
     def beats(arm: str, against: str) -> bool:
@@ -148,11 +150,12 @@ def reading(intervals: Mapping[tuple[str, str], tuple[float, float]]) -> str:
 
 
 def sentence(line: str, intervals: Mapping[tuple[str, str], tuple[float, float]]) -> str:
-    """The text of ``line``, a key of :data:`READINGS`, for the same ``intervals``.
+    """The text of one line of the reading table, for the same intervals.
 
-    ``no_evidence`` states the upper end of the tested gap, or, if the whole
-    interval lies below zero, that classes do worse and both its ends. It names
-    M1-huber and M1-rank if they beat M1.
+    ``line`` is a key of :data:`READINGS` and ``intervals`` is as for
+    :func:`reading`. ``no_evidence`` states the upper end of the tested gap, or, if
+    the whole interval lies below zero, that classes do worse and both its ends. It
+    names M1-huber and M1-rank if they beat M1.
     """
     if line != "no_evidence":
         return READINGS[line]
@@ -169,9 +172,11 @@ def compare_arms(
 ) -> Classification:
     """Compare the arms of :data:`ARMS` in both universes.
 
-    ``signals`` maps each arm to its ``cusip``, ``month`` (formation month) and
-    ``signal``; every arm must cover the same bond-months. ``parts`` comes from
-    :func:`cvml.evaluate.decompose.bond_parts`.
+    ``book`` comes from :func:`cvml.portfolio.sorts.prepare`. ``signals`` maps each
+    arm to its ``cusip``, ``month`` (formation month) and ``signal``; every arm must
+    cover the same bond-months, with no missing signal, else :class:`ValueError`.
+    ``parts`` comes from :func:`cvml.evaluate.decompose.bond_parts`. Returns a
+    :class:`Classification`.
     """
     signals = _same_bond_months(signals)
     results = {arm: sorts.backtest(book, signals[arm]) for arm in ARMS}
@@ -300,7 +305,11 @@ def main(
 ) -> int:
     """Write ``classification.csv``: the four tables, told apart by ``table``.
 
-    M1-rank is made here from M1's saved signal and the target of the run.
+    M1-rank is made here from M1's saved signal and the target of the run. ``argv``
+    are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds the signal listings and ``job_dir`` is the job folder; both
+    default to those of the run. Returns the exit code, 0. Raises what
+    :func:`compare_arms` and :func:`~cvml.run_signals.load_signals` raise.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.classification")

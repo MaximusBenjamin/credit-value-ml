@@ -51,14 +51,19 @@ def secondary_table(tests: pl.DataFrame, config: Config) -> pl.DataFrame:
     """Every secondary test with its raw and Holm-adjusted p-value.
 
     ``tests`` has the columns of :data:`INPUT`: one ``sharpe`` row for each of
-    questions 1, 5, 6 and 7 and universe, one ``fit`` row for questions 5 and 6,
-    and for question 7 a ``net_sign`` row (the Sharpe gap of M2-class over
-    M2-squared, no p-value needed). The Sharpe pairs are M1 minus L1 long only
-    (1), M1 minus M1-fixed (5), M1-long minus M1 (6) and M1-class minus M1 (7).
+    questions 1, 5, 6 and 7 and universe, one ``fit`` row for questions 5 and 6, and
+    for question 7 a ``net_sign`` row (the Sharpe gap of M2-class over M2-squared, no
+    p-value needed). The Sharpe pairs are M1 minus L1 long only (1), M1 minus
+    M1-fixed (5), M1-long minus M1 (6) and M1-class minus M1 (7). ``estimate`` is a
+    gap in yearly Sharpe ratio (in information ratio for question 1), or in monthly
+    squared error for a ``fit`` row. ``config`` gives the significance level.
 
-    ``significant`` says that the adjusted p-value is at most the significance
-    level and the estimate has the favourable sign. ``sentence`` is the outcome
-    of questions 5, 6 and 7 for the row's universe.
+    Returns the same rows with ``adjusted_p_value``, ``significant`` and
+    ``sentence``. ``significant`` says that the adjusted p-value is at most the
+    significance level and the estimate has the favourable sign; it is empty for
+    ``net_sign``. ``sentence`` is the outcome of questions 5, 6 and 7 for the row's
+    universe, empty for question 1. Raises :class:`ValueError` when a family is not
+    complete or holds other tests.
     """
     expected = {
         (question, test, universe)
@@ -122,7 +127,15 @@ def _sentence(question: int, universe: str, passed: dict[tuple[int, str, str], b
 
 
 def main(argv: Sequence[str] | None = None, *, job_dir: Path | None = None) -> int:
-    """Write ``secondary_tests.csv`` from the tables of this run."""
+    """Write ``secondary_tests.csv`` from the tables of this run.
+
+    It also puts the sentence of question 7 before each reading in
+    ``classification.csv``. ``argv`` are the arguments, ``--period development`` or
+    ``--period holdout``. ``job_dir`` is the job folder, by default that of the run;
+    its results folder must hold ``longonly.csv``, ``adapting.csv`` and
+    ``classification.csv``. Returns the exit code, 0. Raises :class:`OSError` without
+    those files and what :func:`secondary_table` raises.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.secondary")
     add_period_argument(parser)

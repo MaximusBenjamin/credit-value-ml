@@ -235,7 +235,7 @@ def test_C91_a_missing_new_fit_is_an_error_not_a_fall_back_to_the_saved_trial() 
         adapting.advantage_by_date(issuers, swap, _own().filter(~winner), CONFIG)
 
 
-# --- C100: lucky draws -------------------------------------------------------------
+# --- lucky draws ----------------------------------------------------------------------
 
 
 def _drawn(
@@ -280,7 +280,7 @@ def test_C100_lucky_draws_do_not_count() -> None:
         issuers = _drawn(rng, "trial", trials)
         swap = _drawn(rng, "source", sources)
         own = _drawn(rng, "trial", trials)
-        # The saved trials in the place of the new fits are the score before T18e.
+        # The saved trials in the place of the new fits: the lucky draws stay in.
         for found, fits in ((refitted, own), (saved, issuers)):
             by_date = adapting.advantage_by_date(issuers, swap, fits, CONFIG)
             found += [by_date.filter(universe=u)["advantage"].to_numpy().mean() for u in UNIVERSES]
@@ -497,7 +497,7 @@ def test_sharpe_gaps_take_the_pairs_of_questions_5_and_6() -> None:
         if row["test"] == "sharpe":
             assert row["estimate"] == gaps[key].difference
         else:
-            # The plan's order: the variant's error minus that of M1.
+            # A fit estimate is the variant's error minus that of M1.
             assert (row["estimate"] > 0) == (row["question"] == 5)
 
 

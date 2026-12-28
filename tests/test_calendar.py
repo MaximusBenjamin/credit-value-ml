@@ -564,7 +564,7 @@ def _plant(repository: Path, where: str, code: str) -> None:
 
 _MODEL = "src/cvml/models/protocol.py"
 _SCRIPT = "scripts/new.py"
-# The fixed list of test case C20: where each is planted, the code and what is found.
+# The planted mistakes: where each one goes, the code and what is found.
 PLANTED = {
     "P1": (
         _MODEL,

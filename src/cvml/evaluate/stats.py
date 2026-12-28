@@ -34,7 +34,10 @@ SHIFT_BRACKET = (1.0, 8.0)
 
 @dataclass(frozen=True)
 class NeweyWest:
-    """Mean of a series with its autocorrelation-robust test against zero."""
+    """Mean of a series with its autocorrelation-robust test against zero.
+
+    ``mean`` and ``standard_error`` are in the units of the series.
+    """
 
     mean: float
     standard_error: float
@@ -53,7 +56,7 @@ class EWC:
     degrees_of_freedom: int
 
     def interval(self, significance: float) -> tuple[float, float]:
-        """Interval of the mean at level ``1 - significance``."""
+        """Interval of the mean at level ``1 - significance``, as (low, high)."""
         critical = float(student_t.ppf(1 - significance / 2, self.degrees_of_freedom))
         half_width = critical * self.standard_error
         return self.mean - half_width, self.mean + half_width
@@ -116,7 +119,14 @@ class SeriesSummary:
 
 
 def summarise(returns: ArrayLike, config: Config) -> SeriesSummary:
-    """All monthly statistics of one series, with the study's settings and seed."""
+    """All monthly statistics of one series, with the study's settings and seed.
+
+    ``returns`` are excess returns, decimals per month, one per calendar month and at
+    least :data:`MIN_MONTHS` of them. ``config`` gives the significance, power, lags,
+    bootstrap and seed. Returns a :class:`SeriesSummary` per month; call
+    :meth:`SeriesSummary.annualised` for the year. Raises :class:`ValueError` for a
+    series that is short, constant or holds a missing or infinite value.
+    """
     values = _series(returns, minimum=MIN_MONTHS)
     settings = config.statistics
     decision = config.decision
@@ -160,11 +170,15 @@ def summarise(returns: ArrayLike, config: Config) -> SeriesSummary:
 def ewc(returns: ArrayLike, scale: float) -> EWC:
     """Equal-weighted cosine test of a zero mean, on at least 24 months.
 
-    With ``n`` months there are ``nu = floor(scale * n ** (2 / 3))`` cosine
-    projections ``sqrt(2 / n) * sum_t x_t cos(pi j (t - 0.5) / n)``, for
-    ``j = 1..nu`` and ``t = 1..n``. The long-run variance is the mean of their
-    squares, and the t-statistic has a Student-t distribution with ``nu``
-    degrees of freedom.
+    ``returns`` is a monthly series. ``scale`` sets the number of cosine terms,
+    ``nu = floor(scale * n ** (2 / 3))`` for ``n`` months. The projections are
+    ``sqrt(2 / n) * sum_t x_t cos(pi j (t - 0.5) / n)``, for ``j = 1..nu`` and
+    ``t = 1..n``. The long-run variance is the mean of their squares, and the
+    t-statistic has a Student-t distribution with ``nu`` degrees of freedom.
+
+    Returns an :class:`EWC` with a two-sided p-value; ``mean`` and
+    ``standard_error`` are in the units of the series. Raises :class:`ValueError`
+    for a short, constant or broken series, or fewer than 2 cosine terms.
     """
     values = _series(returns, minimum=MIN_MONTHS)
     n = len(values)
@@ -190,7 +204,10 @@ def ewc(returns: ArrayLike, scale: float) -> EWC:
 def newey_west(returns: ArrayLike, lags: int) -> NeweyWest:
     """Newey-West test of a zero mean: statsmodels OLS on a constant, HAC errors.
 
-    Bartlett weights, no small-sample correction, normal p-value.
+    ``returns`` is a monthly series and ``lags`` the number of months of
+    autocorrelation allowed for. Bartlett weights, no small-sample correction,
+    normal two-sided p-value. Returns a :class:`NeweyWest`. Raises
+    :class:`ValueError` for fewer than ``lags + 2`` values or a broken series.
     """
     values = _series(returns, minimum=lags + 2)
     fit = OLS(values, np.ones_like(values)).fit(cov_type="HAC", cov_kwds={"maxlags": lags})
@@ -203,7 +220,12 @@ def newey_west(returns: ArrayLike, lags: int) -> NeweyWest:
 
 
 def sharpe_ratio(returns: ArrayLike) -> float:
-    """Monthly mean over monthly standard deviation, of an excess return."""
+    """Monthly mean over monthly standard deviation, of an excess return.
+
+    ``returns`` is a monthly series of at least 2 values. Not annualised: times the
+    square root of 12 for the year. Raises :class:`ValueError` for a constant or
+    broken series.
+    """
     values = _series(returns)
     return float(np.mean(values) / np.std(values, ddof=1))
 
@@ -211,11 +233,13 @@ def sharpe_ratio(returns: ArrayLike) -> float:
 def adjusted_sharpe_ratio(returns: ArrayLike, scale: float) -> float:
     """Monthly Sharpe ratio with the long-run standard deviation as denominator.
 
-    The EWC t-statistic divided by the square root of the number of months,
-    times ``J(nu) = sqrt(2 / nu) Gamma(nu / 2) / Gamma((nu - 1) / 2)``. The
-    reciprocal of an estimated standard deviation averages too high in a short
-    sample, and ``J`` removes that bias. Times the square root of 12 it is the
-    adjusted annual Sharpe ratio.
+    ``returns`` is a monthly series of at least 24 excess returns and ``scale`` the
+    setting of :func:`ewc`. The result is the EWC t-statistic divided by the square
+    root of the number of months, times ``J(nu) = sqrt(2 / nu) Gamma(nu / 2) /
+    Gamma((nu - 1) / 2)``. The reciprocal of an estimated standard deviation averages
+    too high in a short sample, and ``J`` removes that bias. Times the square root of
+    12 it is the adjusted annual Sharpe ratio. Raises :class:`ValueError` as
+    :func:`ewc` does.
     """
     values = _series(returns, minimum=MIN_MONTHS)
     test = ewc(values, scale)
@@ -230,8 +254,10 @@ def stationary_bootstrap_indices(
     """Row numbers for ``draws`` resamples of a series of length ``n``.
 
     Politis and Romano (1994): blocks start at a uniformly drawn month, have a
-    geometric length with mean ``mean_block`` and wrap from the last month to the
-    first. statsmodels has no implementation.
+    geometric length with mean ``mean_block`` months and wrap from the last month to
+    the first. ``rng`` is the random generator. Returns integers shaped (draws, n).
+    Raises :class:`ValueError` if ``n``, ``draws`` or ``mean_block`` is below 1.
+    statsmodels has no implementation.
     """
     if n < 1 or draws < 1 or mean_block < 1:
         raise ValueError("n, draws and mean_block must be at least 1")
@@ -248,7 +274,13 @@ def stationary_bootstrap_indices(
 def bootstrap_interval(
     returns: ArrayLike, *, draws: int, mean_block: float, seed: int, significance: float
 ) -> tuple[float, float]:
-    """Percentile interval of the mean under the stationary bootstrap."""
+    """Percentile interval of the mean under the stationary bootstrap, as (low, high).
+
+    ``returns`` is a monthly series; the bounds are in its units. ``draws`` is the
+    number of resamples, ``mean_block`` the mean block length in months, ``seed``
+    the seed of the draws and ``significance`` one minus the coverage. Raises
+    :class:`ValueError` for a short, constant or broken series.
+    """
     values = _series(returns)
     rng = np.random.default_rng(seed)
     indices = stationary_bootstrap_indices(len(values), draws, mean_block, rng)
@@ -267,11 +299,12 @@ def minimum_detectable_effect(
 ) -> float:
     """Smallest true mean the EWC test finds with probability ``power``.
 
-    The test is the harder Holm step, ``significance / universes`` two-sided,
-    and only the upper tail counts. ``delta`` is the noncentral-t shift that
-    gives the power, and ``c(nu) = E[s] / sigma`` turns the estimated standard
-    error into the true one: ``delta * standard_error / c(nu)``, in the units of
-    ``standard_error``.
+    ``standard_error`` and ``degrees_of_freedom`` are those of :func:`ewc`. The test
+    is the harder Holm step, ``significance / universes`` two-sided, and only the
+    upper tail counts. ``delta`` is the noncentral-t shift that gives the power, and
+    ``c(nu) = E[s] / sigma`` turns the estimated standard error into the true one:
+    ``delta * standard_error / c(nu)``, in the units of ``standard_error``. Raises
+    :class:`ValueError` when no shift in :data:`SHIFT_BRACKET` gives ``power``.
     """
     nu = degrees_of_freedom
     critical = float(student_t.ppf(1 - significance / (2 * universes), nu))
@@ -283,8 +316,9 @@ def minimum_detectable_effect(
 def holm(p_values: ArrayLike) -> NDArray[np.float64]:
     """Holm-adjusted p-values, in the order given.
 
-    A result is significant when its adjusted p-value is at most the
-    significance level of the settings file.
+    ``p_values`` is one-dimensional, each between 0 and 1, else :class:`ValueError`.
+    A result is significant when its adjusted p-value is at most the significance
+    level of the settings file.
     """
     values = _series(p_values, minimum=1, varying=False)
     if np.any((values < 0) | (values > 1)):

@@ -1,4 +1,4 @@
-"""C13-C16 on the real panel and stock file.
+"""The link to the stock file, on the real panel and stock file.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. No test here reads a return.

@@ -258,9 +258,12 @@ class _Bonds:
 def generate(
     settings: SyntheticSettings | None = None, *, seed: int | None = None
 ) -> SyntheticData:
-    """Build the artificial panel. The same settings and seed give the same tables.
+    """Build the artificial panel.
 
-    ``seed`` defaults to ``base_seed`` of ``config/study.toml``.
+    ``settings`` describes the world and ``seed`` defaults to ``base_seed`` of
+    ``config/study.toml``. The same settings and seed give the same tables. Returns a
+    :class:`SyntheticData`: the panel, daily and stock tables with the schemas of
+    this module, and the truth behind them. Spreads and returns are decimals.
     """
     s = settings or SyntheticSettings()
     seed = load_config().base_seed if seed is None else seed

@@ -107,6 +107,7 @@ class Settings:
     batch_size: int = BATCH_SIZE
 
     def __post_init__(self) -> None:
+        """Raise :class:`ValueError` for a setting outside its limits."""
         for name, (low, high) in (("layers", LAYERS), ("width", WIDTH), ("dropout", DROPOUT)):
             if not low <= getattr(self, name) <= high:
                 raise ValueError(f"{name} must be between {low} and {high}")
@@ -119,12 +120,13 @@ class Settings:
 
 
 def design(linear: pl.DataFrame) -> Floats:
-    """The columns :data:`COLUMNS`, one row per row of ``linear``.
+    """The inputs of the net, the columns :data:`COLUMNS`.
 
-    ``linear`` is the table of :func:`cvml.features.build.linear_inputs`. The
-    industry code becomes one column per industry, all 0 when it is missing
-    (the missing flag says so). A row that is null there (not eligible) is all
-    NaN, and training and scoring refuse it.
+    ``linear`` is the table of :func:`cvml.features.build.linear_inputs`. Returns a
+    float array with one row per row of ``linear``. The industry code becomes one
+    column per industry, all 0 when it is missing (the missing flag says so). A row
+    that is null there (not eligible) is all NaN, and training and scoring refuse it.
+    Raises :class:`ValueError` for an industry code outside 0 to 17.
     """
     rows = linear.select(pl.col((*_RANKED, *_MISSING, "ff17num")).cast(pl.Float64))
     codes = rows["ff17num"]
@@ -155,16 +157,23 @@ def fit_predict_splits(
 ) -> pl.DataFrame:
     """Train ``seeds`` nets for every split, all at once, and predict their score rows.
 
-    ``X`` and ``y`` hold one row per panel row, in the panel's order; rows the
-    splits do not name may be anything. For ``loss="ordinal"``, ``y`` has four
-    columns of 0 and 1. ``huber`` needs ``huber_slope``, the residual around which
-    the loss turns from a square into a line. ``unit`` is the text every seed is
-    made from, the unit's name without the model, so that two losses share their
-    random draws. ``device="cpu"`` is for tests.
+    ``X`` (the columns of :func:`design`) and ``y`` hold one row per panel row, in
+    the panel's order; rows the splits do not name may be anything. ``splits`` come
+    from :mod:`cvml.models.protocol` and ``settings`` is a :class:`Settings`. ``loss``
+    is ``huber``, ``squared`` or ``ordinal``; for ``ordinal``, ``y`` has four columns
+    of 0 and 1. ``huber`` needs ``huber_slope``, the residual around which the loss
+    turns from a square into a line. ``unit`` is the text every seed is made from,
+    the unit's name without the model, so that two losses share their random draws,
+    and ``base_seed`` is the study's seed. ``device`` is ``cuda``, or ``cpu`` for
+    tests.
 
     Returns one row per split, seed and scored row: ``row`` (the position in the
     panel), ``assignment``, ``fold``, ``seed``, and ``predicted``, or ``p1`` to
     ``p4`` for ``ordinal``: the probabilities as the net gives them, not sorted.
+
+    Raises :class:`ValueError` for nothing to fit or bad data,
+    :class:`DivergedError` when a net's training diverged, and
+    :class:`RuntimeError` without the GPU that was asked for.
     """
     if not splits or seeds < 1:
         raise ValueError("there is nothing to fit")
@@ -218,10 +227,12 @@ def fit_predict_splits(
 def mean_and_spread(scores: pl.DataFrame) -> pl.DataFrame:
     """The average prediction of every row and how far its nets disagree.
 
-    ``scores`` is the table of :func:`fit_predict_splits` for one of the two
-    losses that predict a number. Per ``row``: ``predicted``, the mean over
-    assignments and seeds; ``predicted_spread``, the standard deviation across
-    them; and their number, ``nets``. Class probabilities are not averaged here.
+    ``scores`` is the table of :func:`fit_predict_splits` for one of the two losses
+    that predict a number; it needs ``row`` and ``predicted``. Returns per ``row``:
+    ``predicted``, the mean over assignments and seeds; ``predicted_spread``, the
+    standard deviation across them; and their number, ``nets``. Sorted by ``row``.
+    Raises :class:`ValueError` without ``predicted``: class probabilities are not
+    averaged here.
     """
     if "predicted" not in scores.columns:
         raise ValueError("mean_and_spread needs the column predicted")
@@ -264,6 +275,7 @@ class MLP:
         self.huber_slope, self.device = huber_slope, device
 
     def fit(self, X: Floats, y: Floats, w: Floats) -> Self:
+        """Train on ``X``, ``y`` and row weights ``w``; return the model itself."""
         inputs, target = _checked(X, y, self.loss, np.arange(len(X)), np.arange(len(X)))
         self.n_columns_ = X.shape[1]
         self._fitted = _Stack(
@@ -282,6 +294,7 @@ class MLP:
         return self
 
     def predict(self, X: Floats) -> Floats:
+        """One prediction per row of ``X``, or four probabilities for the ordinal loss."""
         if not hasattr(self, "_fitted"):
             raise ValueError("the model has not been fitted")
         if X.ndim != 2 or X.shape[1] != self.n_columns_:

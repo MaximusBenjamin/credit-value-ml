@@ -53,7 +53,7 @@ def _signal() -> pl.DataFrame:
     return _world().filter("eligible").select("cusip", "month", signal=pl.col("val_hz").cast(float))
 
 
-# --- C55: volatility by cell ------------------------------------------------------
+# --- volatility by cell ------------------------------------------------------
 
 
 def _volatility_world(driver: Literal["dts", "duration"]) -> pl.DataFrame:

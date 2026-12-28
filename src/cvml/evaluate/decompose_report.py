@@ -111,12 +111,13 @@ def decomposition_report(
     parts: Mapping[float, pl.DataFrame],
     period: Period,
 ) -> Decomposition:
-    """Put every arm through the backtest and split its return over ``period``.
+    """Put every arm through the backtest and split its return over a period.
 
-    ``signals`` maps an arm to its ``cusip``, ``month`` (formation month) and
-    ``signal``, and must hold the arms of :data:`PRIMARY`. ``parts`` maps each
-    limit of :data:`LIMITS` to :func:`cvml.evaluate.decompose.bond_parts` at that
-    limit. The portfolios earn their returns in the months of ``period``.
+    ``book`` comes from :func:`cvml.portfolio.sorts.prepare`. ``signals`` maps an arm
+    to its ``cusip``, ``month`` (formation month) and ``signal``, and must hold the
+    arms of :data:`PRIMARY`. ``parts`` maps each limit of :data:`LIMITS` to
+    :func:`cvml.evaluate.decompose.bond_parts` at that limit. The portfolios earn
+    their returns in the months of ``period``. Returns a :class:`Decomposition`.
     """
     formed = pl.col("month").is_between(period.first.index - 1, period.last.index - 1)
     results = {arm: sorts.backtest(book, table.filter(formed)) for arm, table in signals.items()}
@@ -128,7 +129,12 @@ def split_backtests(
     parts: Mapping[float, pl.DataFrame],
     config: Config,
 ) -> Decomposition:
-    """The tables of :func:`decomposition_report` from the backtests of the arms."""
+    """The tables of :func:`decomposition_report`, from the backtests of the arms.
+
+    ``results`` maps an arm to its :class:`~cvml.portfolio.sorts.Backtest`,
+    ``parts`` is as for :func:`decomposition_report` and ``config`` the settings.
+    Returns a :class:`Decomposition`.
+    """
     limits, notes = _limits(results, parts)
     main = parts[decompose.LARGE_MOVE]
     return Decomposition(
@@ -311,12 +317,14 @@ def beside_verdict(
 ) -> None:
     """Check a table's primary number, then write a note beside the verdict.
 
-    ``primary`` is M1's yearly net Sharpe ratio minus L1's by universe, as the
-    caller computed it. ``comparison.csv`` of the main result must agree within
-    1e-9, or this raises and writes nothing. ``note(universe, verdict)`` fills
-    ``column`` of the primary comparison's row. The file is read from the
-    results folder of this run, or else from ``listing_dir`` (by default that of
-    the repository), and written to the former.
+    ``period`` is ``development`` or ``holdout``. ``column`` is the name of the note
+    column. ``primary`` is M1's yearly net Sharpe ratio minus L1's by universe, as
+    the caller computed it. ``comparison.csv`` of the main result must agree within
+    1e-9, or this raises :class:`ValueError` and writes nothing.
+    ``note(universe, verdict)`` gives the text of ``column`` in the primary
+    comparison's row, or None. The file is read from the results folder of this run
+    (``job_dir``), or else from ``listing_dir`` (by default that of the repository),
+    and written to the former.
     """
     folder = results_dir(period, job_dir)
     target = folder / "comparison.csv"
@@ -356,7 +364,16 @@ def main(
     listing_dir: Path | None = None,
     job_dir: Path | None = None,
 ) -> int:
-    """Write the three tables of the decomposition, and any note beside the verdict."""
+    """Write the three tables of the decomposition, and any note beside the verdict.
+
+    The files are ``decomposition.csv``, ``decomposition_third.csv`` and
+    ``decomposition_limits.csv``; the note goes into ``note_large_move`` of
+    ``comparison.csv``. ``argv`` are the arguments, ``--period development`` or
+    ``--period holdout``. ``listing_dir`` holds the signal listings and
+    ``comparison.csv``, and ``job_dir`` is the job folder; both default to those of
+    the run. Returns the exit code, 0. Raises what :func:`decomposition_report` and
+    :func:`beside_verdict` raise.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.decompose_report")
     add_period_argument(parser)

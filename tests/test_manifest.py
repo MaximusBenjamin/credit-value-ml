@@ -1,4 +1,4 @@
-"""C01 and C02 on invented files, and the download rules. No network."""
+"""The manifest check and the download rules, on invented files. No network."""
 
 import hashlib
 import io

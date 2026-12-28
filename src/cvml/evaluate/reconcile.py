@@ -1,4 +1,4 @@
-"""Rebuild the publisher's value factors from the bond panel (test cases C40-C42).
+"""Rebuild the publisher's value factors from the bond panel, as a check of the data.
 
 For each signal and formation month ``t``, the bonds that have the signal are cut
 into deciles at its percentiles. The factor of month ``t + 1`` is the
@@ -12,8 +12,8 @@ the return of month ``t`` itself, the return of month ``t + 2``, equal weights a
 ``sze`` as the weight, which is the market value at the signal date.
 
 **Holdout lock.** :func:`load_published` hides the publisher's returns of holdout
-months. Only :func:`rebuild` compares over the whole period, and it returns
-whole-period summaries, no monthly value.
+months. :func:`rebuild` compares over the whole period, holdout included, and
+returns whole-period summaries, no monthly value.
 
 Run as ``python -m cvml.evaluate.reconcile``. It writes ``reconciliation.csv``,
 below ``$CVML_OUT/results`` in a job and into ``results/`` otherwise, and exits
@@ -54,7 +54,7 @@ SIGNALS = ("val_hz", "val_ipr", "cs")
 RETURN_TYPES = ("exc", "dur")
 DECILES = 10
 
-# The limits of test cases C40 and C41. Gaps and differences are monthly decimals.
+# The limits the rebuild must meet. Gaps and differences are monthly decimals.
 EXPECTED_MONTHS = 279
 MIN_CORRELATION = 0.999
 MAX_MEAN_GAP = 0.00015
@@ -76,9 +76,11 @@ _log = logging.getLogger(__name__)
 def load_published(path: Path | None = None) -> pl.DataFrame:
     """The publisher's decile long-short returns for :data:`SIGNALS`.
 
-    Columns ``month`` (the month the return is earned), ``signal``,
-    ``return_type`` and ``published``. All bonds, value-weighted. ``published`` is
-    null in the months of a closed holdout; the rows stay.
+    ``path`` is the publisher's factor file, by default the pinned one, whose checksum
+    is then checked. Returns ``month`` (the month the return is earned), ``signal``,
+    ``return_type`` and ``published`` (decimal per month). All bonds, value-weighted.
+    ``published`` is null in the months of a closed holdout; the rows stay. Raises
+    :class:`ValueError` when a factor month is repeated.
     """
     locked = returns_locked(pl.col("month"), load_config())
     return _published_factors(path).with_columns(
@@ -118,8 +120,17 @@ def _published_factors(path: Path | None = None) -> pl.DataFrame:
 def variant_bonds(panel: pl.DataFrame, variant: str) -> pl.DataFrame:
     """One row per bond and formation month, with the return the variant gives it.
 
-    ``panel`` is the output of ``published_signal_returns``. Adds ``return_month``,
-    ``weight`` and the returns ``exc`` and ``dur``, null where there is none.
+    ``panel`` is the output of
+    :func:`~cvml.data.calendar.published_signal_returns`: it needs ``cusip``,
+    ``month``, ``next_ret_vw``, ``next_tret``, ``next_rfret``, ``mcap_e`` and, for
+    ``signal_day_weight``, ``sze``. ``variant`` is :data:`CORRECT` (``as_published``)
+    or one of :data:`MISTAKES` (``same_month``, ``one_month_late``,
+    ``equal_weights``, ``signal_day_weight``).
+
+    Returns the other columns of ``panel`` with ``return_month`` (month index),
+    ``weight``, and ``exc`` (return over the risk-free rate) and ``dur`` (over
+    Treasuries), decimals per month and null where there is no return. Raises
+    :class:`ValueError` for another variant.
     """
     if variant not in (CORRECT, *MISTAKES):
         raise ValueError(f"unknown variant: {variant}")
@@ -147,10 +158,11 @@ def long_short(bonds: pl.DataFrame, signal: str) -> pl.DataFrame:
     """Top-minus-bottom decile returns of one signal, one row per return month.
 
     ``bonds`` has ``month``, ``return_month``, ``weight``, ``exc``, ``dur`` and the
-    signal. The cuts of a month are the 10th and 90th percentiles of the signal,
-    interpolated linearly, over every bond that has it: the bottom decile is at or
-    below the first and the top decile above the second. Columns ``month`` (the
-    return month), ``return_type`` and ``ours``.
+    column named ``signal``, as :func:`variant_bonds` gives them. The cuts of a month
+    are the 10th and 90th percentiles of the signal, interpolated linearly, over
+    every bond that has it: the bottom decile is at or below the first and the top
+    decile above the second. Returns ``month`` (the return month), ``return_type``
+    (``exc`` or ``dur``) and ``ours`` (decimal per month).
     """
     ranked = bonds.filter(pl.col(signal).is_not_null())
     low = pl.col(signal).quantile(1 / DECILES, "linear").over("month")
@@ -195,10 +207,16 @@ def long_short(bonds: pl.DataFrame, signal: str) -> pl.DataFrame:
 def reconcile(panel: pl.DataFrame, published: pl.DataFrame) -> pl.DataFrame:
     """Compare every variant with the published series, one row per comparison.
 
-    Each row is held over the months that both series have. ``mean_gap`` is ours
-    minus the publisher's and ``max_difference`` the largest absolute difference of
-    any month. ``passes`` needs all of the month count, the correlation, the mean
-    gap and the largest difference.
+    ``panel`` is as for :func:`variant_bonds`, with the signals of :data:`SIGNALS`,
+    and ``published`` is that of :func:`load_published`. Each row is held over the
+    months that both series have.
+
+    Returns ``signal``, ``return_type``, ``variant``, ``months``, ``first_month``,
+    ``last_month``, ``correlation``, ``mean_ours``, ``mean_published``,
+    ``max_difference`` (the largest absolute difference of any month), ``mean_gap``
+    (ours minus the publisher's), ``correlation_ok``, ``gap_ok``, ``difference_ok``
+    and ``passes``, which needs the month count and all three limits. Returns are
+    decimals per month.
     """
     rows = []
     for variant in (CORRECT, *MISTAKES):
@@ -261,7 +279,8 @@ def reconcile(panel: pl.DataFrame, published: pl.DataFrame) -> pl.DataFrame:
 def rebuild() -> pl.DataFrame:
     """The table of :func:`reconcile` on the real files, over the whole period.
 
-    It holds whole-period summaries only, no monthly value.
+    The holdout months are included, so every row summarises them too. It holds no
+    monthly value. Raises what loading the raw files raises.
     """
     return reconcile(published_signal_returns(SIGNALS), _published_factors())
 
@@ -269,9 +288,11 @@ def rebuild() -> pl.DataFrame:
 def as_expected(result: pl.DataFrame) -> pl.Expr:
     """True where the rebuild passes, and where a mistake misses its limit.
 
-    The wrong weight must miss the largest difference, the one limit that sees it.
-    The other mistakes must miss the correlation or the mean gap. A different
-    number of months alone does not count as catching one.
+    ``result`` is the table of :func:`reconcile`; the expression reads ``variant``,
+    ``passes``, ``correlation_ok``, ``gap_ok`` and ``difference_ok``. The wrong
+    weight must miss the largest difference, the one limit that sees it. The other
+    mistakes must miss the correlation or the mean gap. A different number of months
+    alone does not count as catching one.
     """
     caught = ~(pl.col("correlation_ok") & pl.col("gap_ok"))
     return (
@@ -293,6 +314,11 @@ def _output_path() -> Path:
 
 
 def main() -> int:
+    """Rebuild the factors, write ``reconciliation.csv`` and print it.
+
+    Returns the exit code: 0 when every comparison is as :func:`as_expected` says,
+    else 1. Raises what :func:`rebuild` raises.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     result = rebuild()
     path = _output_path()

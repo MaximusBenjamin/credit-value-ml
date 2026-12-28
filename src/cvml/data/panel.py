@@ -10,8 +10,11 @@ roughly give the price return; the change of ``cs`` times ``md_dur`` is most of
 it. ``eligible`` and ``ineligible_reason`` are set from the real values of every
 month. Nothing is filled in.
 
-Downstream code reads the table with :func:`load_panel` and gets next month's
-return from :func:`cvml.data.calendar.forward_returns`.
+Code that uses the table reads it with :func:`load_panel` and gets next month's
+return from :func:`cvml.data.calendar.forward_returns`::
+
+    panel = load_panel(commit="0" * 40)   # in a job, $CVML_COMMIT is used
+    eligible = panel.filter("eligible")
 """
 
 import hashlib
@@ -85,11 +88,22 @@ _log = logging.getLogger(__name__)
 
 
 def build_panel(path: Path | None = None, config: Config | None = None) -> pl.DataFrame:
-    """The clean table from the raw monthly panel, sorted by ``cusip`` and ``month``.
+    """The clean bond table made from the raw monthly panel.
 
-    Adds ``month`` (the month index), ``hy``, ``eligible`` and
-    ``ineligible_reason`` (null when eligible). Raises on a repeated bond-month
-    and on a signal date that is not before the end price.
+    ``path`` is a raw panel file with the columns of :data:`COLUMNS`; by default the
+    pinned file in the raw data folder. ``config`` gives the universe and the
+    periods.
+
+    Returns the columns of :data:`COLUMNS` and ``month`` (the month index), ``hy``,
+    ``eligible`` and ``ineligible_reason``, sorted by ``cusip`` and ``month``.
+    Returns and ``cs`` are decimals (per month and per year), ``md_dur``, ``tmat``
+    and ``age`` years, ``fce_val`` thousand dollars, ``sze`` and ``mcap_e`` million
+    dollars. ``ineligible_reason`` is ``in_default``, ``no_spread``,
+    ``spread_not_positive`` or ``no_duration``, and null when the row is eligible.
+
+    Raises :class:`ValueError` on a repeated bond-month and on a signal date that is
+    not before the end price, and :class:`~cvml.data.manifest.ManifestError` when
+    the default file is not the pinned one.
     """
     config = config or load_config()
     if path is None:
@@ -131,7 +145,7 @@ def build_panel(path: Path | None = None, config: Config | None = None) -> pl.Da
 
 
 def default_derived_dir() -> Path:
-    """Where derived tables go: below ``$CVML_ROOT`` in a job, else in this repository."""
+    """The folder of derived tables: below ``$CVML_ROOT`` in a job, else in this repository."""
     return Path(os.environ.get("CVML_ROOT") or _REPOSITORY) / "data" / "derived"
 
 
@@ -141,10 +155,16 @@ def load_panel(
     commit: str | None = None,
     config: Config | None = None,
 ) -> pl.DataFrame:
-    """The table of :func:`build_panel`, built once and then read from its checkpoint.
+    """The table of :func:`build_panel`, built once and then read from disk.
 
-    The unit is keyed by the code commit (``commit``, else ``$CVML_COMMIT``), the
-    settings, whether the holdout is open, and the raw file's content.
+    ``path`` and ``config`` are as in :func:`build_panel`. ``derived`` is the folder
+    of derived tables, by default :func:`default_derived_dir`. ``commit`` is the full
+    id of the code that makes the table, by default ``$CVML_COMMIT``.
+
+    The saved table is keyed by the commit, the settings, whether the holdout is
+    open, and the raw file's content. Raises :class:`ValueError` without a commit,
+    :class:`~cvml.checkpoint.CheckpointError` for a damaged saved table, and what
+    :func:`build_panel` raises.
     """
     config = config or load_config()
     commit = commit or os.environ.get("CVML_COMMIT")

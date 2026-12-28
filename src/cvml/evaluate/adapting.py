@@ -1,4 +1,6 @@
-"""Does retuning, or a longer training window, help? ::
+"""Does retuning, or a longer training window, help?
+
+::
 
     fit_rows = fit_gap(fit, "m1-fixed", config.periods.development, config)
     by_date = advantage_by_date(issuers, swap, own, config)
@@ -6,7 +8,8 @@
 
 Functions take tables and give tables. A retuning ``date``, and the ``month`` of a
 fit table or a signal, is a month index ``year * 12 + month``; a fit table and a
-signal state formation months. ``universe`` is ``ig`` or ``hy``.
+signal state formation months. ``universe`` is ``ig`` or ``hy``. Losses are
+squared errors.
 
 The tables of the tuning:
 
@@ -117,11 +120,14 @@ class _Date:
 def fit_gap(fit: pl.DataFrame, variant: str, period: Period, config: Config) -> pl.DataFrame:
     """Mean monthly error of ``variant`` minus that of M1, with its EWC test.
 
-    ``fit`` has ``arm``, ``protocol``, ``universe``, ``month`` and ``mse``; only
-    protocol ``b`` is read. Both arms must hold exactly the formation months of
-    the return months of ``period``. A positive gap says M1 fits better. The
-    rows of :data:`DESCRIPTION_YEARS` that lie inside ``period`` carry the mean
-    alone.
+    ``fit`` has ``arm``, ``protocol``, ``universe``, ``month`` (formation month) and
+    ``mse``; only protocol ``b`` is read. ``variant`` is an arm, ``period`` the return
+    months, and ``config`` gives the test's settings. Both arms must hold exactly the
+    formation months of the return months of ``period``, else :class:`ValueError`.
+
+    Returns rows of :data:`COLUMNS`, measure ``fit_gap``, per universe. A positive
+    gap says M1 fits better. The rows of :data:`DESCRIPTION_YEARS` that lie inside
+    ``period`` carry the mean alone.
     """
     months = list(range(period.first.index - 1, period.last.index))
     out = []
@@ -152,7 +158,10 @@ def sharpe_gaps(
 ) -> dict[tuple[int, str], SharpeDifference]:
     """The Sharpe test of questions 5 and 6, by question and universe.
 
-    ``signals`` holds the protocol B signals of the arms of :data:`SHARPE_PAIRS`.
+    ``book`` comes from :func:`cvml.portfolio.sorts.prepare`, ``signals`` holds the
+    protocol B signals of the arms of :data:`SHARPE_PAIRS` and ``config`` the
+    settings. Returns a :class:`~cvml.evaluate.compare.SharpeDifference` for each
+    (question, universe).
     """
     arms = sorted({arm for pair in SHARPE_PAIRS.values() for arm in pair})
     results = {arm: backtest(book, signals[arm]) for arm in arms}
@@ -166,7 +175,10 @@ def sharpe_gaps(
 
 
 def sharpe_rows(gaps: Mapping[tuple[int, str], SharpeDifference]) -> pl.DataFrame:
-    """The Sharpe gaps of :func:`sharpe_gaps` as a summary."""
+    """The Sharpe gaps of :func:`sharpe_gaps`, as rows of :data:`COLUMNS`.
+
+    ``gaps`` is the output of that function. ``value`` and the interval are per year.
+    """
     return _table(
         [
             _row(
@@ -186,10 +198,12 @@ def sharpe_rows(gaps: Mapping[tuple[int, str], SharpeDifference]) -> pl.DataFram
 
 
 def secondary_inputs(summaries: pl.DataFrame) -> pl.DataFrame:
-    """The tests of questions 5 and 6 as ``secondary.secondary_table`` reads them.
+    """The tests of questions 5 and 6, as the table of secondary tests reads them.
 
     ``summaries`` holds the rows of :func:`fit_gap` of both variants and those of
-    :func:`sharpe_rows`, as ``adapting.csv`` does.
+    :func:`sharpe_rows`, as ``adapting.csv`` does. Returns ``question``, ``test``
+    (``fit`` or ``sharpe``), ``universe``, ``estimate`` and ``p_value``, the input of
+    :func:`cvml.evaluate.secondary.secondary_table`.
     """
     out = []
     for question, variant in FIT_VARIANTS.items():
@@ -204,7 +218,10 @@ def secondary_inputs(summaries: pl.DataFrame) -> pl.DataFrame:
 
 
 def chosen(trials: pl.DataFrame) -> pl.DataFrame:
-    """The best trial of every universe, date and run: lowest loss, then lowest number."""
+    """The best trial of every universe, date and run: lowest loss, then lowest number.
+
+    ``trials`` is the table described above; the result has the same columns.
+    """
     return (
         trials.sort("universe", "date", "run", "loss", "trial")
         .group_by("universe", "date", "run", maintain_order=True)
@@ -215,8 +232,8 @@ def chosen(trials: pl.DataFrame) -> pl.DataFrame:
 def issuer_halves(issuers: int, splits: int, seed_text: str) -> NDArray[np.bool_]:
     """Random halvings of ``issuers`` groups, shaped (splits, issuers).
 
-    True marks half A, the rest is half B. The same text gives the same halves in
-    every process.
+    ``splits`` is the number of halvings. True marks half A, the rest is half B. The
+    same ``seed_text`` gives the same halves in every process.
     """
     digest = hashlib.sha256(seed_text.encode()).digest()
     rng = np.random.default_rng(int.from_bytes(digest[:8], "big"))
@@ -231,9 +248,12 @@ def half_a_winners(
 ) -> tuple[NDArray[np.bool_], NDArray[np.int64]]:
     """The halvings of one date and the trial that wins each of them.
 
-    Gives :func:`issuer_halves` over the sorted issuer groups of the date, and for
-    each halving the number of the trial with the lowest loss on half A; of equal
-    losses, the lowest number.
+    ``issuers`` is the table described above, ``universe`` is ``ig`` or ``hy``,
+    ``date`` a retuning month index and ``config`` gives the seed. Returns
+    :func:`issuer_halves` over the sorted issuer groups of the date, and for each
+    halving the number of the trial with the lowest loss on half A; of equal losses,
+    the lowest number. Raises :class:`ValueError` unless every trial has a loss on
+    every group.
     """
     here = issuers.filter(universe=universe, date=date)
     _, trials, rows, losses = _trial_losses(here, f"{universe} {_month_name(date)}")
@@ -243,10 +263,12 @@ def half_a_winners(
 
 
 def own_fits(issuers: pl.DataFrame, config: Config) -> dict[str, tuple[str, int, int]]:
-    """The new fits that the own-date advantage needs: unit name to (universe, date, trial).
+    """The new fits that the own-date advantage needs.
 
-    Every trial that wins on half A in at least one halving of its date is fitted
-    again, as ``swap/<universe>/<date>/own-<trial>``.
+    ``issuers`` is the table described above and ``config`` gives the seed. Every
+    trial that wins on half A in at least one halving of its date is fitted again, as
+    ``swap/<universe>/<date>/own-<trial>``. Returns a map from each such unit name to
+    (universe, date, trial).
     """
     found = {}
     for universe in UNIVERSES:
@@ -263,14 +285,17 @@ def advantage_by_date(
 ) -> pl.DataFrame:
     """The own-date advantage of every universe and date.
 
-    On each of :data:`SPLITS` halvings of the issuers, the date's own settings are
-    those of its trial that is best on half A, and their loss on half B is that of
-    their new fit in ``own``. The saved trial is never scored: its random draws
-    helped it win on half A and would help it on half B too. ``advantage`` is the
-    mean loss on half B of the settings chosen at every other date, minus that of
+    ``issuers``, ``swap`` and ``own`` are the tables described above, and ``config``
+    gives the seed. On each of :data:`SPLITS` halvings of the issuers, the date's own
+    settings are those of its trial that is best on half A, and their loss on half B
+    is that of their new fit in ``own``. The saved trial is never scored: its random
+    draws helped it win on half A and would help it on half B too. ``advantage`` is
+    the mean loss on half B of the settings chosen at every other date, minus that of
     the own settings, averaged over the halvings.
 
-    Raises if a winner has no new fit.
+    Returns ``universe``, ``date`` and ``advantage`` (a squared error; positive means
+    the own settings are better). Raises :class:`ValueError` if a winner has no new
+    fit or the losses are incomplete.
     """
     out = []
     for universe in UNIVERSES:
@@ -296,8 +321,13 @@ def advantage_by_date(
 def advantage_summary(by_date: pl.DataFrame, config: Config) -> pl.DataFrame:
     """Mean own-date advantage over all dates, with its EWC interval.
 
-    Also states whether the word "regime" may be used for a universe: only when
-    the whole interval lies above zero.
+    ``by_date`` is the output of :func:`advantage_by_date` and ``config`` gives the
+    test's settings. Returns rows of :data:`COLUMNS`: ``own_date_advantage`` and
+    ``regime_word_allowed``, 1 when the whole interval lies above zero.
+
+    ``regime_word_allowed`` is only the first rule for saying "market regime". The
+    text also asks that the retuned settings fit significantly better, see
+    ``docs/PROTOCOL.md``.
     """
     out = []
     for universe in UNIVERSES:
@@ -328,10 +358,14 @@ def mean_losses(
 ) -> pl.DataFrame:
     """Loss averaged over the dates: retuned, fixed, and the best in hindsight.
 
-    Hindsight is the single setting with the lowest mean loss among those scored
-    at every date: the settings chosen at each date, those of M1-fixed, and the
-    trials whose settings every date shares. ``of`` names it. It bounds what any
-    constant choice could reach and is not usable in practice.
+    ``trials``, ``issuers`` and ``swap`` are the tables described above and ``space``
+    the settings and their ranges. Returns rows of :data:`COLUMNS`, measure
+    ``mean_loss``.
+
+    Hindsight is the single setting with the lowest mean loss among those scored at
+    every date: the settings chosen at each date, those of M1-fixed, and the trials
+    whose settings every date shares. ``of`` names it. It bounds what any constant
+    choice could reach and is not usable in practice.
     """
     out = []
     best = chosen(trials).filter(run=0)
@@ -369,12 +403,16 @@ def mean_losses(
 def noise_shares(choices: pl.DataFrame, space: Space) -> pl.DataFrame:
     """Share of the movement of a chosen setting that is beyond noise.
 
-    ``choices`` is the output of :func:`chosen`. Only dates with repeats count.
-    The variance within a date is that of its :data:`RUNS` choices; the variance
-    across dates that of one run's choices over the dates, averaged over the runs,
-    so that it holds the same noise once. The share is ``1 - within / across``,
-    floored at 0, and missing when the setting never moves. Settings drawn on a
-    log scale are compared in logs; of the others only ``depth`` is shown.
+    ``choices`` is the output of :func:`chosen` and ``space`` the settings and their
+    ranges. Only dates with repeats count. The variance within a date is that of its
+    :data:`RUNS` choices; the variance across dates that of one run's choices over
+    the dates, averaged over the runs, so that it holds the same noise once. The
+    share is ``1 - within / across``, floored at 0, and missing when the setting
+    never moves. Settings drawn on a log scale are compared in logs; of the others
+    only ``depth`` is shown.
+
+    Returns rows of :data:`COLUMNS`, measure ``noise_share``. Raises
+    :class:`ValueError` without all runs at two dates or more.
     """
     out = []
     for universe in UNIVERSES:
@@ -397,7 +435,11 @@ def noise_shares(choices: pl.DataFrame, space: Space) -> pl.DataFrame:
 
 
 def edge_shares(choices: pl.DataFrame, space: Space) -> pl.DataFrame:
-    """Share of the dates whose chosen setting (run 0) sits on an end of its range."""
+    """Share of the dates whose chosen setting (run 0) sits on an end of its range.
+
+    ``choices`` is the output of :func:`chosen` and ``space`` the settings and their
+    ranges. Returns rows of :data:`COLUMNS`, measure ``edge_share``.
+    """
     out = []
     for universe in UNIVERSES:
         mine = choices.filter(universe=universe, run=0)
@@ -414,10 +456,15 @@ def chosen_table(
 ) -> pl.DataFrame:
     """Every chosen setting, beside the median spread: the figure's numbers.
 
-    ``fixed`` has ``universe`` and one column per setting, one row per universe.
-    ``spreads`` has ``universe``, ``date`` and ``median_cs``. ``run`` is
-    ``retuned``, ``repeat-1``, ``repeat-2`` or ``fixed``; a fixed row has no date.
-    ``on_edge`` names the settings that sit on an end of their range.
+    ``trials`` is the table described above. ``fixed`` has ``universe`` and one
+    column per setting, one row per universe. ``spreads`` has ``universe``, ``date``
+    and ``median_cs`` (a decimal). ``space`` is the settings and their ranges.
+
+    Returns ``universe``, ``date`` (``YYYY-MM``), ``run``, ``loss``, the settings,
+    ``on_edge`` and ``median_cs``. ``run`` is ``retuned``, ``repeat-1``, ``repeat-2``
+    or ``fixed``; a fixed row has no date, loss or spread. ``on_edge`` names the
+    settings that sit on an end of their range. Raises :class:`ValueError` when a
+    retuning date has no median spread.
     """
     names = list(space)
     best = chosen(trials).select(
@@ -573,9 +620,15 @@ def main(
 ) -> int:
     """Write ``adapting.csv`` and ``chosen_settings.csv``.
 
-    The trials of a study and the swaps are read from the stage that ``trials``
-    of ``signals.json`` or ``variants.json`` names for them: ``m1``, ``m1-fixed``,
-    ``m1-repeat-1``, ``m1-repeat-2`` and ``swap``.
+    The trials of a study and the swaps are read from the stage that ``trials`` of
+    ``signals.json`` or ``variants.json`` names for them: ``m1``, ``m1-fixed``,
+    ``m1-repeat-1``, ``m1-repeat-2`` and ``swap``. The fit tables ``fit.csv`` and
+    ``fit_variants.csv`` are read beside those listings.
+
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds those files, by default the results folder of the
+    repository, and ``job_dir`` is the job folder. Returns the exit code, 0. Raises
+    what the functions above and :func:`~cvml.run_signals.load_signals` raise.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.adapting")
@@ -654,7 +707,14 @@ def main(
 def study_tables(
     where: tuple[Path, Key], arm: str, dates: Iterable[int], run: int, config: Config
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """``trials`` and ``issuers`` of the studies of the XGBoost arm ``arm``, both universes."""
+    """``trials`` and ``issuers`` of the studies of one XGBoost arm, both universes.
+
+    ``where`` is the root folder and key of the stage that tuned ``arm``, as
+    :func:`cvml.run_signals.stage` gives them. ``dates`` are retuning month indices,
+    ``run`` is the number written into ``trials`` and ``config`` the settings.
+    Returns the two tables described above. Raises what
+    :func:`cvml.checkpoint.load_unit` raises for a missing or altered unit.
+    """
     root, key = where
     trials, issuers = [], []
     for universe in UNIVERSES:

@@ -130,7 +130,7 @@ def test_truth_is_kept_apart_from_the_inputs() -> None:
     assert_frame_equal(data.truth.select("cusip", "date"), data.panel.select("cusip", "date"))
 
 
-# --- C03 and timing ------------------------------------------------------------------------
+# --- size and timing ------------------------------------------------------------------------
 
 
 def test_C03_no_duplicate_keys() -> None:

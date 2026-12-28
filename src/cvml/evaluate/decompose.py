@@ -48,10 +48,16 @@ def bond_parts(
 ) -> pl.DataFrame:
     """The four parts of each bond-month's return.
 
-    ``panel`` is the output of :func:`cvml.data.panel.load_panel`, or any rows of
-    it. Columns ``cusip``, ``month``, the four parts and ``reason``: why the
-    return is in ``default_missing``, null where it is not. A bond-month without
-    a return, which includes every locked one, has no row. Raises where both
+    ``panel`` is the output of :func:`cvml.data.panel.load_panel`, or any rows of it:
+    it needs ``cusip``, ``date``, ``month``, ``ret_type``, ``ret_vw``, ``tret``,
+    ``dt_s`` and ``dt_e``. ``large_move`` is the start duration times spread change
+    above which the formula is not used. ``daily_path`` is a daily panel file, by
+    default the pinned one, and ``config`` defaults to the settings file.
+
+    Returns ``cusip``, ``month``, the four parts (decimals per month) and ``reason``:
+    why the return is in ``default_missing`` (``default``, ``missing_spread`` or
+    ``large_move``), null where it is not. A bond-month without a return, which
+    includes every locked one, has no row. Raises :class:`ValueError` where both
     spreads are there but the start duration or convexity is not.
     """
     config = config or load_config()
@@ -104,13 +110,14 @@ def bond_parts(
 
 
 def portfolio_parts(weights: pl.DataFrame, parts: pl.DataFrame, universe: str) -> pl.DataFrame:
-    """``month`` and the four parts of a portfolio's gross return in ``universe``.
+    """``month`` and the four parts of a portfolio's gross return in one universe.
 
     ``weights`` has ``universe``, ``month``, ``cusip`` and ``return_weight``, the
     signed weight a bond's return counts with, as
     :attr:`cvml.portfolio.sorts.Backtest.weights` does. ``parts`` comes from
-    :func:`bond_parts`. The parts of a month add up to the portfolio's gross
-    return over Treasuries. Raises when a held bond has no parts.
+    :func:`bond_parts`. ``universe`` is ``ig`` or ``hy``. The parts of a month add up
+    to the portfolio's gross return over Treasuries, a decimal per month. Raises
+    :class:`ValueError` for another universe or a held bond without parts.
     """
     if universe not in UNIVERSES:
         raise ValueError(f"unknown universe: {universe}")

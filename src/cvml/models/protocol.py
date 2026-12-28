@@ -35,11 +35,13 @@ class Model(Protocol):
     the row weights ``w``. It never sees ``cusip``, ``date`` or a return.
     """
 
-    def fit(
-        self, X: NDArray[np.float64], y: NDArray[np.float64], w: NDArray[np.float64]
-    ) -> object: ...
+    def fit(self, X: NDArray[np.float64], y: NDArray[np.float64], w: NDArray[np.float64]) -> object:
+        """Fit on the rows of ``X`` with target ``y`` and row weights ``w``."""
+        ...
 
-    def predict(self, X: NDArray[np.float64]) -> NDArray[np.float64]: ...
+    def predict(self, X: NDArray[np.float64]) -> NDArray[np.float64]:
+        """The predicted target of each row of ``X``."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -60,11 +62,14 @@ class Split:
 
 
 def issuer_groups(panel: pl.DataFrame) -> pl.Series:
-    """The issuer group of every row of ``panel``.
+    """The issuer group of every row, so that one issuer stays in one fold.
 
-    Rows belong together when they share a ``permno`` or an ``issuer_cusip``,
-    directly or through other rows. A group is named after its smallest
-    ``permno``, or after its ``issuer_cusip`` when it has no ``permno`` at all.
+    ``panel`` needs ``permno`` and ``issuer_cusip``. Rows belong together when they
+    share a ``permno`` or an ``issuer_cusip``, directly or through other rows.
+    Returns a text column ``issuer_group``, one value per row: ``permno:<smallest
+    permno of the group>``, or ``cusip:<issuer_cusip>`` for a group without any
+    ``permno``. Raises :class:`ValueError` for a ``permno`` that is not a whole number
+    and for rows with neither identifier.
     """
     permno = panel["permno"]
     if permno.dtype.is_float():
@@ -112,13 +117,23 @@ def issuer_groups(panel: pl.DataFrame) -> pl.Series:
 
 
 def fold_of(group: str, assignment: int, seed: int, folds: int) -> int:
-    """The fold of one issuer group, the same in every process and on every machine."""
+    """The fold of one issuer group, the same in every process and on every machine.
+
+    ``group`` is a name of :func:`issuer_groups`, ``assignment`` the number of the
+    issuer-to-fold assignment, ``seed`` the study's seed and ``folds`` how many folds
+    there are. Returns a number from 0 to ``folds - 1``.
+    """
     digest = hashlib.sha256(f"{group}|{assignment}|{seed}".encode()).digest()
     return int.from_bytes(digest, "big") % folds
 
 
 def assign_folds(panel: pl.DataFrame, config: Config) -> NDArray[np.int64]:
-    """The fold of every row under every assignment, shaped (rows, assignments)."""
+    """The fold of every row under every assignment, shaped (rows, assignments).
+
+    ``panel`` needs ``permno`` and ``issuer_cusip``. ``config`` gives the seed, the
+    number of folds and the number of assignments. Raises what
+    :func:`issuer_groups` raises.
+    """
     row_group = issuer_groups(panel)
     groups = row_group.unique().sort()
     group_of_row = row_group.replace_strict(
@@ -144,12 +159,16 @@ def protocol_a(
     score_months: Iterable[int],
     config: Config,
 ) -> Iterator[Split]:
-    """Past only: one split per year, trained on all months before that January.
+    """Splits that use the past only: one per year, trained on all earlier months.
 
-    ``rows`` marks the rows in play, both to train on and to score. Weights are
-    equal. ``config`` is unused; it keeps the signature of :func:`protocol_b`.
-    A year with nothing to score yields no split; a year without earlier months
-    yields one with an empty ``train``.
+    ``panel`` needs ``date``. ``rows`` is a boolean mask over it that marks the rows
+    in play, both to train on and to score. ``score_months`` are month indices.
+    ``config`` is unused; it keeps the signature of :func:`protocol_b`.
+
+    Yields one :class:`Split` a year, trained on the rows before that January, with
+    equal weights. A year with nothing to score yields no split; a year without
+    earlier months yields one with an empty ``train``. Raises :class:`ValueError` if
+    ``rows`` is not such a mask or a date is missing.
     """
     months = _month_indices(panel, rows)
     wanted = sorted(set(score_months))
@@ -169,13 +188,19 @@ def protocol_b(
     score_months: Iterable[int],
     config: Config,
 ) -> Iterator[Split]:
-    """Same information: one split per month, assignment and fold.
+    """Splits with the same information: one per month, assignment and fold.
 
-    The model that scores a fold at month ``t`` trains on the other folds over
-    the ``train_months`` months ending at ``t``. A row's weight halves for every
-    ``half_life_months`` it lies before ``t``. ``rows`` marks the rows in play,
-    both to train on and to score. A fold with nothing to score yields no split.
-    Under each assignment every row in play at a score month is scored once.
+    ``panel`` needs ``date``, ``permno`` and ``issuer_cusip``. ``rows`` is a boolean
+    mask over it that marks the rows in play, both to train on and to score.
+    ``score_months`` are month indices. ``config`` gives the folds, the window and
+    the half-life.
+
+    Yields :class:`Split` objects. The model that scores a fold at month ``t`` trains
+    on the other folds over the ``train_months`` months ending at ``t``. A row's
+    weight halves for every ``half_life_months`` it lies before ``t``. A fold with
+    nothing to score yields no split. Under each assignment every row in play at a
+    score month is scored once. Raises :class:`ValueError` if ``rows`` is not such a
+    mask, a date is missing, or an issuer cannot be identified.
     """
     months = _month_indices(panel, rows)
     folds = assign_folds(panel, config)
@@ -208,7 +233,11 @@ def fit_predict(
 ) -> NDArray[np.float64]:
     """Fit ``model`` on the training rows of ``split`` and predict its score rows.
 
-    ``X`` and ``y`` hold one row per panel row, in the panel's order.
+    ``model`` is any :class:`Model`. ``X`` (a float array, rows by inputs) and ``y``
+    hold one row per panel row, in the panel's order. ``split`` comes from
+    :func:`protocol_a` or :func:`protocol_b`. Returns the predictions in the order of
+    ``split.score``. Raises :class:`TypeError` if ``X`` is not such an array, and
+    :class:`ValueError` if a length does not fit the panel.
     """
     if X.ndim != 2 or X.dtype.kind != "f":
         raise TypeError("X must be a two-dimensional array of floats")

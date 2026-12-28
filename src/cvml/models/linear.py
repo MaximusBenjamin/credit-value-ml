@@ -73,12 +73,14 @@ Floats = NDArray[np.float64]
 
 
 def l0_design(features: pl.DataFrame) -> Floats:
-    """The columns :data:`L0_COLUMNS`, one row per row of ``features``.
+    """The inputs of L0, the columns :data:`L0_COLUMNS`.
 
-    ``features`` is the table of :func:`cvml.features.build.build_features`, with
-    raw values. The median that fills ``vol12`` is taken over the eligible rows
-    of the row's month and universe, and is 0 where none has a value (the first
-    months of the panel). Raises if an eligible row lacks another input.
+    ``features`` is the table of :func:`cvml.features.build.build_features`, with raw
+    values. Returns a float array with one row per row of ``features``; a row that is
+    not eligible is all NaN. A missing ``vol12`` is filled with the median over the
+    eligible rows of the row's month and universe, or 0 where none has a value (the
+    first months of the panel). Raises :class:`ValueError` if an eligible row lacks
+    another input or has an industry code outside 1 to 17.
     """
     needed = (*_L0_NUMBERS, "ff17num")
     eligible = features.filter("eligible")
@@ -102,15 +104,17 @@ def l0_design(features: pl.DataFrame) -> Floats:
 
 
 def l1_design(linear: pl.DataFrame) -> Floats:
-    """The columns :data:`L1_COLUMNS`, one row per row of ``linear``.
+    """The inputs of L1, the columns :data:`L1_COLUMNS`.
 
     ``linear`` is the table of :func:`cvml.features.build.linear_inputs`: ranks,
-    missing flags and the industry code. Each output row is made from its own
-    input row alone. A row that is null there (not eligible) is all NaN.
+    missing flags and the industry code. Returns a float array with one row per row
+    of ``linear``. Each output row is made from its own input row alone. A row that
+    is null there (not eligible) is all NaN. Raises :class:`ValueError` for an
+    industry code outside 0 to 17.
 
-    A flag's column is its rank, which is half of "yes/no minus the share of
-    yes" (up to n / (n - 1)). Its interactions use twice that, so that their
-    coefficients are differences in slope between yes and no.
+    A flag's column is its rank, which is half of "yes/no minus the share of yes"
+    (up to n / (n - 1)). Its interactions use twice that, so that their coefficients
+    are differences in slope between yes and no.
     """
     rows = linear.select(pl.col((*_PLAIN, *_MISSING, "ff17num", *SPLINED)).cast(pl.Float64))
     # A null row has a null industry: keep it apart from code 0, "missing".
@@ -130,11 +134,13 @@ def l1_design(linear: pl.DataFrame) -> Floats:
 def natural_spline(x: Floats) -> Floats:
     """The natural cubic spline basis with knots :data:`KNOTS`, four columns.
 
-    Cubic between the knots, linear outside them. The columns are fixed
-    combinations chosen so that, for ``x`` uniform on [-0.5, 0.5] as ranks are,
-    each has mean 0 and the variance of ``x`` and no two are correlated; the
-    first is ``x`` itself. A ridge penalty then weighs the bends as much as the
-    straight line, instead of switching them off for being numerically small.
+    ``x`` is one input on the rank scale, -0.5 to 0.5. Returns a float array shaped
+    (rows, 4). The basis is cubic between the knots and linear outside them. The
+    columns are fixed combinations chosen so that, for ``x`` uniform on [-0.5, 0.5]
+    as ranks are, each has mean 0 and the variance of ``x`` and no two are
+    correlated; the first is ``x`` itself. A ridge penalty then weighs the bends as
+    much as the straight line, instead of switching them off for being numerically
+    small.
     """
     # Term by term, not a matrix product: BLAS can round a row differently when
     # other rows are added or removed, and a row's inputs must not change.
@@ -188,6 +194,10 @@ class L0:
     """Least squares with an intercept. Fit and score the rows of one month and universe."""
 
     def fit(self, X: Floats, y: Floats, w: Floats) -> Self:
+        """Fit on ``X``, ``y`` and row weights ``w``; return the model itself.
+
+        Raises :class:`ValueError` for missing values or bad weights.
+        """
         _check_training(X, y, w)
         root = np.sqrt(w)
         design = np.column_stack([np.ones(len(X)), X])
@@ -199,6 +209,7 @@ class L0:
         return self
 
     def predict(self, X: Floats) -> Floats:
+        """One prediction per row of ``X``. Raises :class:`ValueError` before a fit."""
         return _predict(self, X)
 
 
@@ -215,6 +226,10 @@ class L1:
         self.penalty = float(penalty)
 
     def fit(self, X: Floats, y: Floats, w: Floats) -> Self:
+        """Fit on ``X``, ``y`` and row weights ``w``; return the model itself.
+
+        Raises :class:`ValueError` for missing values or bad weights.
+        """
         _check_training(X, y, w)
         total = w.sum()
         x_mean = w @ X / total
@@ -230,6 +245,7 @@ class L1:
         return self
 
     def predict(self, X: Floats) -> Floats:
+        """One prediction per row of ``X``. Raises :class:`ValueError` before a fit."""
         return _predict(self, X)
 
 

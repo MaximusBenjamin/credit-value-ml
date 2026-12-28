@@ -103,6 +103,11 @@ class Task:
 
 
 def read_task(path: str | Path) -> Task:
+    """The task of a worker, from the file named by its last argument.
+
+    ``path`` is that JSON file. Returns a :class:`Task`. Raises :class:`OSError`,
+    :class:`ValueError` or :class:`KeyError` for a file that is not a task.
+    """
     raw = json.loads(Path(path).read_text())
     units = tuple(Unit(unit["name"], Key(**unit["key"])) for unit in raw["units"])
     return Task(Path(raw["root"]), Path(raw["out"]), units)
@@ -119,11 +124,13 @@ def _say(message: str) -> None:
 def pool_map[T, R](function: Callable[[T], R], items: Iterable[T], processes: int) -> list[R]:
     """``function`` of every item, in order, on up to ``processes`` spawned processes.
 
-    If one of them dies, this process ends with SIGABRT, which the supervisor
-    counts as a crash and retries. An error that ``function`` raises comes out
-    unchanged; one that cannot be sent back from a child arrives as a
-    ``RuntimeError`` naming it. ``function`` must be importable by name, and a script that calls
-    this needs the ``if __name__ == "__main__":`` guard.
+    ``items`` are passed to ``function`` one at a time, so ``function`` must be
+    importable by name, and a script that calls this needs the
+    ``if __name__ == "__main__":`` guard. Returns a list of the results.
+
+    If a process dies, this one ends with SIGABRT, which the supervisor counts as a
+    crash and retries. An error that ``function`` raises comes out unchanged; one
+    that cannot be sent back from a child arrives as a ``RuntimeError`` naming it.
     """
     spawn = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawn) as pool:
@@ -161,13 +168,17 @@ def supervise(
 ) -> int:
     """Finish every unit under ``root``; 0 only when all their marks are valid.
 
-    ``command`` starts a worker. Every worker of every run is recorded in
-    ``root/run.json``, with the totals a result needs to report.
+    ``units`` lists what has to be done and ``command`` starts a worker, which gets
+    the path of a task file as one more argument. ``log`` takes each line of
+    progress. Every worker of every run is recorded in ``root/run.json``, with the
+    totals a result needs to report. Returns 0 on success and 1 when the run cannot
+    succeed. Raises :class:`ValueError` for unit names that are repeated, unusable or
+    nested.
 
-    In the trust check two numbers agree when their difference is at most the
-    larger of ``TRUST_TOLERANCE`` times their size and ``absolute_tolerance``.
-    Raise the latter only for columns where so small a difference cannot matter,
-    never for returns or portfolio weights.
+    In the trust check two numbers agree when their difference is at most the larger
+    of ``TRUST_TOLERANCE`` times their size and ``absolute_tolerance``. Raise the
+    latter only for columns where so small a difference cannot matter, never for
+    returns or portfolio weights.
     """
     _check_names(units)
     root = Path(root).resolve()

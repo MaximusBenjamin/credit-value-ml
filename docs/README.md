@@ -1,10 +1,19 @@
 # How the code is put together
 
-Also here: [DATA.md](DATA.md) (sources, files, columns), [DEV_RESULTS.md](DEV_RESULTS.md) (what the
-development results support), [BOX.md](BOX.md) (running jobs on the compute machine) and
-[CONVENTIONS.md](CONVENTIONS.md) (rules for working on the code). Each module says more about itself
-at its top. To see the path run on made-up data, in one process and without a
-download: `uv run python -m cvml.demo`.
+This page says which module does what and in which order a result is made. Also here:
+
+| Page | Says |
+|---|---|
+| [PROTOCOL.md](PROTOCOL.md) | the rules of the study and when each was fixed |
+| [DATA.md](DATA.md) | the sources, files and columns |
+| [TABLES.md](TABLES.md) | every result file, column by column |
+| [DEV_RESULTS.md](DEV_RESULTS.md) | what the development results support |
+| [BOX.md](BOX.md) | running jobs on the compute machine |
+| [CONVENTIONS.md](CONVENTIONS.md) | what to keep to when changing the code |
+| [COMMITS.md](COMMITS.md) | the commit ids written inside records, translated |
+
+Each module says more about itself at its top. To see the path run on made-up data, in one process
+and without a download: `uv run python -m cvml.demo`.
 
 A **month** in the code is `year * 12 + month`. A signal is made in its **formation month** and the
 return it is judged on comes in the month after.
@@ -79,27 +88,41 @@ The full study runs on the compute machine, each step as a job of `scripts/box` 
 [BOX.md](BOX.md)). A step reads the listings (`signals.json`, `variants.json`) and tables of earlier
 steps from `results/` of the commit it runs, so fetch and commit them before the next one.
 
-| Step | Command | Writes |
-|---|---|---|
-| 1. Get the data | `python -m cvml.data.manifest fetch` | the raw files |
-| 2. Check the data | `python -m cvml.evaluate.reconcile` | `results/reconciliation.csv` |
-| | `python -m cvml.data.equity` | `results/equity_coverage.csv` |
-| | `python -m cvml.data.daily` | `results/cost_summary.csv` |
-| 3. Tune and make signals (GPU) | `python -m cvml.run_signals` | `results/dev/signals.json`, `fit.csv` |
-| 4. Variants (GPU) | `python -m cvml.run_variants` | `results/dev/variants.json`, `fit_variants.csv` |
-| 5. Main result | `python -m cvml.evaluate.main_result` | `main.csv`, `comparison.csv`, `monthly_long_short.csv` |
-| | `python -m cvml.evaluate.after_the_fact` | `after_the_fact.csv`, from `monthly_long_short.csv` alone |
-| 6. Secondary questions | `python -m cvml.evaluate.decompose_report` | `decomposition*.csv` |
-| | `python -m cvml.evaluate.risk_control` | `risk_control.csv` |
-| | `python -m cvml.evaluate.missing` | `missing.csv` |
-| | `python -m cvml.evaluate.attrition` | `attrition.csv` |
-| | `python -m cvml.portfolio.longonly` | `longonly.csv` |
-| | `python -m cvml.evaluate.adapting` | `adapting.csv`, `chosen_settings.csv` |
-| | `python -m cvml.evaluate.classification` | `classification.csv` |
-| 7. Last | `python -m cvml.evaluate.secondary` | `secondary_tests.csv` |
+| Step | Command | Needs | Writes |
+|---|---|---|---|
+| 1. Get the data | `python -m cvml.data.manifest fetch` | L | the raw files |
+| 2. Check the data | `python -m cvml.evaluate.reconcile` | L | `results/reconciliation.csv` |
+| | `python -m cvml.data.equity` | L, C | `results/equity_coverage.csv` |
+| | `python -m cvml.data.daily` | L, C | `results/cost_summary.csv` |
+| 3. Tune and make signals | `python -m cvml.run_signals` | G, C, O | `results/dev/signals.json`, `fit.csv` |
+| 4. Variants | `python -m cvml.run_variants` | G, C, O | `results/dev/variants.json`, `fit_variants.csv` |
+| 5. Main result | `python -m cvml.evaluate.main_result` | S, C, O | `main.csv`, `comparison.csv`, `monthly_long_short.csv` |
+| | `python -m cvml.evaluate.after_the_fact` | L | `after_the_fact.csv`, from `monthly_long_short.csv` alone |
+| 6. Secondary questions | `python -m cvml.evaluate.decompose_report` | S, C, O | `decomposition*.csv` |
+| | `python -m cvml.evaluate.risk_control` | S, C, O | `risk_control.csv` |
+| | `python -m cvml.evaluate.missing` | S, C, O | `missing.csv` |
+| | `python -m cvml.evaluate.attrition` | S, C, O | `attrition.csv` |
+| | `python -m cvml.portfolio.longonly` | S, C, O | `longonly.csv` |
+| | `python -m cvml.evaluate.adapting` | S, C, O | `adapting.csv`, `chosen_settings.csv` |
+| | `python -m cvml.evaluate.classification` | S, C, O | `classification.csv` |
+| 7. Last | `python -m cvml.evaluate.secondary` | L | `secondary_tests.csv` |
 
-Steps 3 and 4 run with `--gpu --heavy`. The commands of steps 6 and 7 run in **one** job, after the
+What "Needs" means:
+
+- **L**: runs on a laptop. The checks of step 2 need the raw files; `after_the_fact` and
+  `secondary` need only result tables.
+- **C**: `CVML_COMMIT`, the full commit id of the code. A job of `scripts/box` sets it; elsewhere,
+  `CVML_COMMIT=$(git rev-parse HEAD)`.
+- **O**: `CVML_OUT`, the job folder, laid out as `out/<name>/<commit12>`. A job sets it.
+- **G**: an NVIDIA GPU, in a box job started with `--gpu --heavy`.
+- **S**: the saved signals of steps 3 and 4, which are not in this repository.
+
+The commands of steps 6 and 7 run in **one** job, after the
 tables of step 5 are committed: they add notes to the main comparison and read each other's tables.
 
 The steps above make the development period, 2008 to 2018. The holdout runs the same code with
-`--period holdout`, which is refused until `results/HOLDOUT_OPENED.json` records the opening.
+`--period holdout`, which is refused until `results/HOLDOUT_OPENED.json` records the opening. The
+lock stops accidents, not intent: it opens for whoever writes that file.
+
+`scripts/fill_numbers.py` fills in the numbers of the paper from the result tables and
+`results/checks.csv`.

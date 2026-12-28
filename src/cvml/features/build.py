@@ -7,7 +7,11 @@ not finite, is missing; nothing is filled in.
 
 :func:`tree_inputs` keeps the raw values with their gaps, for the tree model.
 :func:`linear_inputs` ranks each month and universe on its own, for the linear
-models and the nets. Both hold input columns only, no key and no return.
+models and the nets. Both hold input columns only, no key and no return::
+
+    features = build_features(load_panel(), load_stock())
+    for_trees = tree_inputs(features).to_numpy()
+    for_ridge = linear_inputs(features)
 
 ``vol12`` uses the returns the panel serves. While the holdout is closed those
 of holdout months are null, so it is incomplete for holdout rows until then.
@@ -29,12 +33,23 @@ KEYS = ("cusip", "date", "month", "hy", "eligible")
 def build_features(
     panel: pl.DataFrame, stock: pl.DataFrame, config: Config | None = None
 ) -> pl.DataFrame:
-    """:data:`KEYS` and the registered inputs, one row per row of ``panel``.
+    """The keys and every model input, one row per row of the panel.
 
-    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel` and
-    ``stock`` that of :func:`cvml.data.equity.load_stock`. Only the registered
-    source columns are read from them. Raises on a banned name, a repeated
-    bond-month, and on a value at or below zero where a logarithm is taken.
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`: it needs
+    :data:`KEYS`, ``permno`` and the panel source columns of the registry
+    (``tmat``, ``age``, ``fce_val``, ``call``, ``144a``, ``spc_rat``, ``mdc_rat``,
+    ``ff17num``, ``dvol``, ``rvol``, ``ret_vw``, ``tret``). ``stock`` is the table of
+    :func:`cvml.data.equity.load_stock`. ``config`` gives the maturity cap and the
+    window of ``vol12``.
+
+    Returns :data:`KEYS` and one column per entry of
+    :data:`~cvml.features.registry.REGISTRY`, in the panel's order. Columns named
+    ``log_...`` are natural logarithms; ``vol12`` is a standard deviation of monthly
+    decimal returns. The other inputs keep the publisher's units.
+
+    Raises :class:`~cvml.features.registry.BannedInput` for a banned name, and
+    :class:`ValueError` on a repeated bond-month or a value at or below zero where a
+    logarithm is taken.
     """
     check_inputs(REGISTRY)
     config = config or load_config()
@@ -60,18 +75,27 @@ def build_features(
 
 
 def tree_inputs(features: pl.DataFrame) -> pl.DataFrame:
-    """The raw values as floats, missing values kept."""
+    """The input columns as the tree model reads them: raw values, gaps kept.
+
+    ``features`` is the table of :func:`build_features`. Returns one float column
+    per input of the registry, in its order, and nothing else.
+    """
     return features.select(pl.col([e.name for e in REGISTRY]).cast(pl.Float64))
 
 
 def linear_inputs(features: pl.DataFrame) -> pl.DataFrame:
-    """Each input ranked within its month and universe, then a missing flag for each.
+    """The input columns as the linear models and nets read them: ranks and flags.
 
-    The smallest value of the group is -0.5 and the largest 0.5; ties share their
-    average rank, and a group with one value gives 0. A missing value is 0, with 1
-    in ``<name>_missing``. A categorical input keeps its code, 0 when missing.
-    Only eligible rows are ranked and counted; every value of another row is null,
-    so that a model cannot take it by mistake.
+    ``features`` is the table of :func:`build_features`. Each input is ranked within
+    its month and universe: the smallest value of the group is -0.5 and the largest
+    0.5; ties share their average rank, and a group with one value gives 0. A missing
+    value is 0, with 1 in ``<name>_missing``. A categorical input keeps its code, 0
+    when missing.
+
+    Returns the inputs, then one missing flag each, in the order of the registry and
+    of the rows. Only eligible rows are ranked and counted; every value of another
+    row is null, so that a model cannot take it by mistake. Raises
+    :class:`ValueError` if an eligible row has no universe.
     """
     if features.filter(pl.col("eligible") & pl.col("hy").is_null()).height:
         raise ValueError("eligible rows without a universe")

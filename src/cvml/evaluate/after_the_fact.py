@@ -39,7 +39,16 @@ _log = logging.getLogger(__name__)
 
 
 def after_the_fact(monthly: pl.DataFrame, config: Config) -> pl.DataFrame:
-    """The table, from the monthly returns that the main result writes."""
+    """The checks chosen after the result, from the monthly returns of the main result.
+
+    ``monthly`` is ``monthly_long_short.csv``: ``universe``, ``bonds``, ``model``,
+    ``month`` (``YYYY-MM``), ``gross`` and ``ret`` (decimals per month). ``config``
+    gives the settings of the test. Returns one row per universe, pair of
+    :data:`PAIRS` and check of :data:`CHECKS`: ``universe``, ``arm``, ``against``,
+    ``check``, ``n_months``, ``sharpe_arm``, ``sharpe_against``, ``difference``,
+    ``p_value``, ``ci_low``, ``ci_high``, ``return_gap``, ``return_gap_p_value`` and
+    ``summed_return_gap``. Sharpe ratios and return gaps are per year.
+    """
     monthly = monthly.filter(bonds="all").sort("month")
     kept = {
         "without_two_months": ~pl.col("month").is_in(TWO_MONTHS),
@@ -87,7 +96,11 @@ def _gaps(
 
 
 def main(folder: Path | None = None) -> int:
-    """Write the table into ``folder``, by default the development results."""
+    """Write ``after_the_fact.csv`` beside ``monthly_long_short.csv``.
+
+    ``folder`` holds that file and receives the table, by default the development
+    results. Returns the exit code, 0. Raises :class:`OSError` without the file.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     folder = folder or run_signals.results_dir("development")
     table = after_the_fact(pl.read_csv(folder / "monthly_long_short.csv"), load_config())

@@ -1,7 +1,7 @@
-"""C97 for M1 on real units: recomputing repeats, on the CPU and on the GPU.
+"""M1 on real units: recomputing repeats, on the CPU and on the GPU.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
-skipped. The GPU case needs ``box run <task> --gpu``. Development months only.
+skipped. The GPU case needs ``box run <name> --gpu``. Development months only.
 The spread is fitted and predicted; no return is printed or compared.
 """
 

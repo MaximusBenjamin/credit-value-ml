@@ -34,7 +34,7 @@ MONTHS = 132  # length of the development period
 FIRST = CONFIG.periods.development.first.index
 ROOT_YEAR = np.sqrt(12)
 
-# C78: pairs with the same true Sharpe ratio.
+# Pairs with the same true Sharpe ratio.
 PAIRS = 10_000
 YEARLY_SHARPE = 0.7
 CORRELATION = 0.8
@@ -385,7 +385,7 @@ def test_a_negative_cost_is_an_error() -> None:
         )
 
 
-# Test cases of the test plan
+# The test and the rule
 
 
 @pytest.mark.parametrize("leverage", [3.0, 0.25])
@@ -622,7 +622,7 @@ def _stated_evidence(holds: tuple[bool, ...], p_value: float = 0.001) -> Univers
 
 
 def _plan_rule(holds: tuple[bool, ...]) -> str:
-    """Section 2 of the study plan, written out a second time."""
+    """The decision rule of ``docs/PROTOCOL.md``, written out a second time."""
     one, two, three, four, five, six = holds
     if one and two and three and four and five and six:
         return "ML adds value"

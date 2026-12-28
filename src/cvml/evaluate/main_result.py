@@ -19,15 +19,19 @@ signals are only ever compared on the same bond-months, one of two sets:
 * ``published``: those of ``all`` that have both published signals. The published
   signals are compared with the models here.
 
-**Months without a portfolio** (too few ranked bonds). The main rows, every model on
-``all`` and the settings ``main``, ``next_month`` and ``equal_weights``, need every
-return month of the signals: a short one is an error. A side row, those of
+**Months without a portfolio** (too few ranked bonds). The main rows, every model
+on ``all`` and the settings ``main``, ``next_month`` and ``equal_weights``, need
+every return month of the signals: a short one is an error. A side row, those of
 ``published``, ``non_callable`` and ``same_rating_flag``, stays when it is short,
 with its true months and bonds and nothing calculated from returns.
 
 A signal is missing outside its set. Returns, volatilities and Sharpe ratios are
 stated per year, and are net of the measured costs unless the name says
 otherwise. The verdict is that of :func:`cvml.evaluate.compare.verdict`.
+
+The ``note_...`` columns found in the result files ``main.csv`` and
+``comparison.csv`` are not made here: later commands add them, and an empty cell
+means there is nothing to note.
 """
 
 import argparse
@@ -183,16 +187,22 @@ def main_result(
 ) -> MainResult:
     """Compare the models and judge the primary comparison, M1 against L1.
 
-    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel` and
-    ``book`` what :func:`cvml.portfolio.sorts.prepare` makes of it. ``signals``
-    maps each of :data:`MODELS` to its ``cusip``, ``month`` (formation month) and
-    ``signal``; the published signals are columns of ``panel``. ``parts`` comes
-    from :func:`cvml.evaluate.decompose.bond_parts`. With ``period``, the return
-    months of the signals must be all of its months.
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel` and ``book``
+    what :func:`cvml.portfolio.sorts.prepare` makes of it. ``signals`` maps each of
+    :data:`MODELS` to its ``cusip``, ``month`` (formation month) and ``signal``; the
+    published signals are the columns :data:`REFERENCES` of ``panel``, which also
+    needs ``hy`` and ``call``. ``parts`` comes from
+    :func:`cvml.evaluate.decompose.bond_parts`. ``period`` is ``development``,
+    ``holdout`` or nothing; with it, the return months of the signals must be all of
+    its months.
 
-    Raises when ``signals`` holds other names, a signal has no bond-month in the
-    panel, a model misses an eligible bond-month that another one scores, a main
-    row is short of months, or those months cannot be tested.
+    Returns a :class:`MainResult`. It has no ``note_...`` columns: the later
+    commands of the secondary questions add them to the files, and empty means
+    nothing to note.
+
+    Raises :class:`ValueError` when ``signals`` holds other names, a signal has no
+    bond-month in the panel, a model misses an eligible bond-month that another one
+    scores, a main row is short of months, or those months cannot be tested.
     """
     config = book.config
     by_set, sets, unscored = _bond_sets(book, panel, signals)
@@ -545,9 +555,13 @@ def _sharpe_gap(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> compare.Sha
 def return_months(
     book: sorts.Book, signals: Iterable[pl.DataFrame], period: str | None = None
 ) -> np.ndarray:
-    """The return months of ``signals``: the month after each of theirs that has one.
+    """The return months of the signals, as an array of month indices.
 
-    With ``period``, raises unless they are all the months of that period.
+    ``book`` is of :func:`cvml.portfolio.sorts.prepare` and ``signals`` are tables
+    with ``month`` (formation month). The result is the month after each of theirs
+    that has a return month. ``period`` is ``development``, ``holdout`` or nothing;
+    with it, raises :class:`ValueError` unless they are all the months of that
+    period.
     """
     formed = pl.concat([table["month"].cast(pl.Int64) for table in signals]).unique()
     rows = book.rows.filter(pl.col("month").is_in(formed.implode()))
@@ -563,9 +577,10 @@ def return_months(
 
 
 def testable(returns: pl.DataFrame, expected: np.ndarray | None = None) -> bool:
-    """Whether the months are enough for a test and have no hole.
+    """Whether the months of a return series are enough for a test and have no hole.
 
-    With ``expected``, they must also be all of those.
+    ``returns`` has ``month`` (month index). ``expected``, if given, is the array of
+    months they must also be.
     """
     months = returns["month"].to_numpy()
     if expected is not None and not np.array_equal(months, expected):
@@ -620,17 +635,20 @@ def main(
 ) -> int:
     """Write ``main.csv``, ``comparison.csv`` and ``monthly_long_short.csv``.
 
-    The signals are those of protocol B that ``signals.json`` names. The tables
-    go to :func:`cvml.run_signals.results_dir`, and the verdict to the log. With
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    The signals are those of protocol B that ``signals.json`` names. The tables go to
+    :func:`cvml.run_signals.results_dir`, and the verdict to the log. With
     ``--period holdout``, refused while the holdout is locked, the tables describe
     the holdout months, and the verdict is that of the development period with the
     holdout's gap added.
 
     The keyword arguments are for tests. ``panel_file``, ``derived`` and
-    ``daily_path`` name other tables than the raw ones. ``listing_dir`` is the
-    folder with the period's ``signals.json``; the holdout also reads the
-    development one, in ``dev`` beside it. For ``job_dir`` see
-    :func:`cvml.run_signals.stage`.
+    ``daily_path`` name other tables than the raw ones. ``listing_dir`` is the folder
+    with the period's ``signals.json``; the holdout also reads the development one,
+    in ``dev`` beside it. For ``job_dir`` see :func:`cvml.run_signals.stage`.
+
+    Returns the exit code: 0, or 1 when the raw files do not verify. Raises what
+    :func:`main_result` and :func:`~cvml.run_signals.load_signals` raise.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.main_result")

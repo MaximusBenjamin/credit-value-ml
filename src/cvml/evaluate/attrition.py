@@ -74,15 +74,17 @@ def vanished_returns(
 ) -> pl.DataFrame:
     """The bond-months without a row in the next month, and the returns to fill in.
 
-    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`; ``path``
-    is the daily panel. Months whose next return is locked are left out.
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`, ``path`` a
+    daily panel file (by default the pinned one) and ``config`` defaults to the
+    settings file. Months whose next return is locked are left out.
 
-    Columns ``cusip``, ``month``, ``hy``, ``eligible``, ``cs``, ``outcome``,
+    Returns ``cusip``, ``month``, ``hy``, ``eligible``, ``cs``, ``outcome``,
     ``excess`` and ``total``. ``outcome`` is that of
-    :func:`cvml.data.daily.next_prices`, or ``no_return`` for a price that was
-    found but gives no excess return: there is no price on ``dt_e``, or the bond
-    has no duration to match a Treasury return to. ``excess`` (over Treasuries)
-    and ``total`` are those of ``found`` and ``never`` rows, else null.
+    :func:`cvml.data.daily.next_prices`, or ``no_return`` for a price that was found
+    but gives no excess return: there is no price on ``dt_e``, or the bond has no
+    duration to match a Treasury return to. ``excess`` (over Treasuries) and
+    ``total`` are decimals, not per month: a found price can be several months later.
+    They are filled for ``found`` and ``never`` rows, else null.
 
     The duration matched is the bond's newest of the row's month and the
     :data:`~cvml.portfolio.sorts.CARRY_MONTHS` months before it.
@@ -151,16 +153,20 @@ def compare_attrition(
 ) -> pl.DataFrame:
     """M1 minus L1 in yearly net Sharpe ratio, by variant and universe, with its test.
 
-    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`,
-    ``signals`` holds the arms of :data:`ARMS`, each with ``cusip``, ``month``
-    (formation month) and ``signal``, and ``path`` is the daily panel.
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`, ``signals``
+    maps the arms of :data:`ARMS` to tables with ``cusip``, ``month`` (formation
+    month) and ``signal``, ``path`` is a daily panel file and ``config`` defaults to
+    the settings file.
 
-    One row per variant and universe. ``returns_m1`` and ``returns_l1`` count the
-    bond-month returns the two portfolios use. ``adjusted_p_value`` is after Holm
-    over the universes of one variant, as in the decision rule.
-    ``sign_changed`` says that the gap is positive here and not in ``main``, or
-    the other way round; ``significance_changed`` the same of an adjusted p-value
-    at most the significance level.
+    One row per variant of :data:`VARIANTS` and universe. ``returns_m1`` and
+    ``returns_l1`` count the bond-month returns the two portfolios use.
+    ``n_months``, ``sharpe_m1``, ``sharpe_l1``, ``difference``, ``ci_low``,
+    ``ci_high`` and ``p_value`` are those of
+    :func:`cvml.evaluate.compare.sharpe_difference`, per year. ``adjusted_p_value``
+    is after Holm over the universes of one variant, as in the decision rule.
+    ``sign_changed`` says that the gap is positive here and not in ``main``, or the
+    other way round; ``significance_changed`` the same of an adjusted p-value at most
+    the significance level.
     """
     config = config or load_config()
     book = prepare(panel, config)
@@ -207,11 +213,11 @@ def compare_attrition(
 
 
 def attrition_note(table: pl.DataFrame, universe: str) -> str | None:
-    """What the verdict of ``universe`` must say about vanished bonds, or None.
+    """What the verdict of one universe must say about vanished bonds, or None.
 
-    ``table`` is that of :func:`compare_attrition`. The text is a clause for the
-    sentence of the verdict, given when the sign or the significance of the gap
-    changes under a variant.
+    ``table`` is that of :func:`compare_attrition` and ``universe`` is ``ig`` or
+    ``hy``. The text is a clause for the sentence of the verdict, given when the sign
+    or the significance of the gap changes under a variant.
     """
     rows = {row["variant"]: row for row in table.filter(universe=universe).to_dicts()}
     changes = []
@@ -237,13 +243,14 @@ def attrition_counts(
 ) -> pl.DataFrame:
     """Eligible bond-months that vanish, and those right after a default.
 
-    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`,
-    ``vanished`` that of :func:`vanished_returns`, and ``period`` the return
-    months to count, the month after the row. Columns ``universe``, ``rows``,
-    ``kind``, ``bond_months`` and ``median_spread`` (of the row's ``cs``, null
-    where it is locked). ``rows`` is ``vanished``, with the outcome as ``kind``,
-    or ``after_default``: the month before the row is in default, and ``kind`` is
-    that row's ``ret_type``.
+    ``panel`` is the whole table of :func:`cvml.data.panel.load_panel`, ``vanished``
+    that of :func:`vanished_returns`, ``period`` the return months to count (the
+    month after the row) and ``config`` defaults to the settings file.
+
+    Returns ``universe``, ``rows``, ``kind``, ``bond_months`` and ``median_spread``
+    (of the row's ``cs``, a decimal; null where it is locked). ``rows`` is
+    ``vanished``, with the outcome as ``kind``, or ``after_default``: the month
+    before the row is in default, and ``kind`` is that row's ``ret_type``.
     """
     standard = (config or load_config()).universe.eligible_ret_type
     keys = panel.select(
@@ -340,10 +347,17 @@ def main(
     listing_dir: Path | None = None,
     job_dir: Path | None = None,
 ) -> int:
-    """Write ``attrition.csv``: the repeated comparisons and the counts, told apart by ``table``.
+    """Write ``attrition.csv``: the repeated comparisons and the counts.
 
-    Where vanished bonds change the reading, the verdict and that change are
-    written as one sentence beside the verdict of the main result.
+    The column ``table`` tells the two apart. Where vanished bonds change the
+    reading, the verdict and that change are written as one sentence in the column
+    ``note_vanished_bonds`` of ``comparison.csv``.
+
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds the signal listings and ``comparison.csv``, and
+    ``job_dir`` is the job folder; both default to those of the run. Returns the exit
+    code, 0. Raises what :func:`compare_attrition` and
+    :func:`~cvml.evaluate.decompose_report.beside_verdict` raise.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.attrition")

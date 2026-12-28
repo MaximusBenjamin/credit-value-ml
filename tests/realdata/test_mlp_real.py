@@ -1,7 +1,8 @@
-"""M2 on the real panel: C97 and the run time. No return is read or printed.
+"""M2 on the real panel: recomputing repeats, and the run time. No return is read or printed.
 
 Runs in a GPU job on the box, where ``CVML_ROOT`` is set; otherwise it is
-skipped. This file is also the worker that C97 runs under the supervisor:
+skipped. This file is also the worker that the repeat check runs under the
+supervisor:
 ``python tests/realdata/test_mlp_real.py <task file>``.
 
 The settings are fixed here, not tuned, and so is the Huber threshold: the

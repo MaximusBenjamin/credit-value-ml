@@ -1,4 +1,4 @@
-"""C37-C39 on the real panel. Reads identifiers, dates and the rating flag only.
+"""Issuer groups and folds on the real panel. Reads identifiers, dates and the rating flag only.
 
 Set ``CVML_PANEL`` to the monthly panel file; without it these tests are skipped.
 """

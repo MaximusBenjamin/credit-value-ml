@@ -5,7 +5,7 @@
 TEMPLATE holds placeholders; TEXT is the finished text that the script writes from it.
 A placeholder names a CSV file, a row, a column and a format:
 
-    {{results/checks.csv; name=c45_hy_bonds_min; value; .0f}}
+    {{results/checks.csv; name=long_only_forced_sales_ig; value; .1%}}
 
 * file: from the top of the repository.
 * row: ``column=value`` conditions, separated by commas, compared as text. Exactly one
@@ -109,7 +109,12 @@ def _line(text: str, position: int) -> int:
 
 
 def fill(template: str, root: Path = ROOT) -> tuple[str, list[str]]:
-    """The template with every placeholder filled, and what could not be filled."""
+    """The template with every placeholder filled, and what could not be filled.
+
+    ``template`` is the text with placeholders and ``root`` the folder their file
+    names start from. Returns the filled text and one message per problem; a
+    placeholder that can not be filled leaves nothing in its place.
+    """
     problems: list[str] = []
 
     def replace(match: re.Match[str]) -> str:
@@ -126,7 +131,11 @@ def fill(template: str, root: Path = ROOT) -> tuple[str, list[str]]:
 
 
 def loose_numbers(template: str) -> list[str]:
-    """Every number of the template that neither a placeholder nor a constant accounts for."""
+    """Every number that neither a placeholder nor a constant accounts for.
+
+    ``template`` is the text with placeholders. Returns one message per number, with
+    its line.
+    """
 
     def blank(match: re.Match[str]) -> str:
         # Keeps the line numbers.
@@ -152,6 +161,12 @@ def _between_marks(old: str, filled: str) -> str:
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
+    """Fill a text, or with ``--check`` compare it; the exit code is 0 or 1.
+
+    ``argv`` are the arguments, by default those of the command line, and ``root``
+    is the folder the file names in the placeholders start from. Raises
+    :class:`OSError` when the template can not be read.
+    """
     parser = argparse.ArgumentParser(
         prog="fill_numbers.py",
         description=__doc__,

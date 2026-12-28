@@ -100,6 +100,8 @@ class SharpeParts:
 
 @dataclass(frozen=True)
 class EqualRiskParts:
+    """Both net Sharpe ratios, ``a`` and ``b``, and their ``gap``, split by source."""
+
     a: SharpeParts
     b: SharpeParts
     gap: SharpeParts
@@ -122,7 +124,7 @@ class UniverseEvidence:
 
 
 class Condition(IntEnum):
-    """The six conditions of the decision rule, numbered as in the study plan."""
+    """The six conditions of the decision rule, numbered as in ``docs/PROTOCOL.md``."""
 
     SIGNIFICANT_GAP = 1
     PROFITABLE_AFTER_COSTS = 2
@@ -133,6 +135,8 @@ class Condition(IntEnum):
 
 
 class Verdict(StrEnum):
+    """The outcomes of the decision rule, and ``PENDING`` before the holdout."""
+
     ADDS_VALUE = "ML adds value"
     CARRY_OR_MARKET = "ML earns more, but as carry or market risk"
     NO_EDGE = "No detectable edge"
@@ -153,6 +157,7 @@ class UniverseVerdict:
 
     @property
     def failed(self) -> tuple[Condition, ...]:
+        """The conditions that do not hold."""
         return tuple(condition for condition, holds in self.conditions.items() if not holds)
 
     @property
@@ -168,12 +173,22 @@ class UniverseVerdict:
 def sharpe_difference(a: pl.DataFrame, b: pl.DataFrame, config: Config) -> SharpeDifference:
     """Yearly Sharpe ratio of ``a`` minus that of ``b``, on net returns.
 
+    ``a`` and ``b`` have ``month`` (month index) and ``ret`` (net return, decimal per
+    month), the same consecutive months, at least 24. ``config`` gives the
+    significance, the power and the EWC scale.
+
+    Returns a :class:`SharpeDifference`: Sharpe ratios, gap, interval and smallest
+    detectable gap per year, with a two-sided p-value.
+
     Each portfolio gives an influence series ``psi = z - S / 2 * (z ** 2 - 1)``,
     with ``z`` its standardised return and ``S`` its monthly Sharpe ratio, so
-    ``psi`` carries the uncertainty of the mean and of the volatility. The
-    standard error of the gap is the EWC standard error of ``psi_a - psi_b``.
-    The smallest detectable edge does not use that one: a higher Sharpe ratio
-    makes its own estimate noisier (see :func:`_detectable_edge`).
+    ``psi`` carries the uncertainty of the mean and of the volatility. The standard
+    error of the gap is the EWC standard error of ``psi_a - psi_b``. The smallest
+    detectable edge does not use that one: a higher Sharpe ratio makes its own
+    estimate noisier (see :func:`_detectable_edge`).
+
+    Raises :class:`ValueError` for other columns, months that differ or have a hole,
+    a missing value, a constant series, or two series that differ only in size.
     """
     returns_a, returns_b = (values[:, 0] for values in _aligned([a, b], (RETURN,)))
     sharpe_a, z_a = _standardise(returns_a)
@@ -213,10 +228,15 @@ def factor_adjusted(
     carry: pl.DataFrame,
     config: Config,
 ) -> FactorAdjusted:
-    """Least squares of the equal-risk gap on the credit market and carry factors.
+    """The equal-risk gap after the credit market and the carry factor.
 
-    The interval of the intercept comes from the EWC test of its influence
-    series, the intercept's row of ``(X'X / n)^-1 X_t e_t``.
+    ``a`` and ``b`` are net returns as for :func:`sharpe_difference`; ``market`` and
+    ``carry`` are factor returns with the same columns and months. ``config`` gives
+    the significance and the EWC scale. Least squares of ``a / sd_a - b / sd_b`` on a
+    constant and the two factors. Returns a :class:`FactorAdjusted`, per year. The
+    interval of the intercept comes from the EWC test of its influence series, the
+    intercept's row of ``(X'X / n)^-1 X_t e_t``. Raises :class:`ValueError` for
+    tables that do not fit, or a constant and factors that are collinear.
     """
     returns_a, returns_b, market_values, carry_values = (
         values[:, 0] for values in _aligned([a, b, market, carry], (RETURN,))
@@ -252,10 +272,15 @@ def equal_risk_parts(
     costs_a: pl.DataFrame,
     costs_b: pl.DataFrame,
 ) -> EqualRiskParts:
-    """Split both net Sharpe ratios, and their gap, into the parts of the return.
+    """Both net Sharpe ratios, and their gap, split into the parts of the return.
 
-    A portfolio's net return is the sum of :data:`PARTS` minus its cost, and
-    every part's mean is divided by the volatility of that net return.
+    ``parts_a`` and ``parts_b`` have ``month`` and the four columns of
+    :data:`PARTS`; ``costs_a`` and ``costs_b`` have ``month`` and ``cost``. All are
+    decimals per month over the same months. A portfolio's net return is the sum of
+    the parts minus its cost, and every part's mean is divided by the volatility of
+    that net return. Returns :class:`EqualRiskParts`, per year. Raises
+    :class:`ValueError` for tables that do not fit, a negative cost or a constant net
+    return.
     """
     gross_a, gross_b = _aligned([parts_a, parts_b], PARTS)
     cost_a, cost_b = (values[:, 0] for values in _aligned([costs_a, costs_b], (COST,)))
@@ -272,17 +297,24 @@ def equal_risk_parts(
 def verdict(evidence: Mapping[str, UniverseEvidence], config: Config) -> dict[str, UniverseVerdict]:
     """The decision rule of the study, one verdict per universe.
 
-    Condition 1 needs a positive gap whose p-value is at most ``significance``
-    after Holm across the universes. Conditions 2 to 6 ask for the sign only:
-    a positive net Sharpe ratio of ``a``; a positive equal-risk gap from spread
-    changes and defaults, both without and with the unexplained part; a positive
-    intercept after market and carry; a positive gap in the holdout; and a
-    positive gap with next month's return.
+    ``evidence`` maps each universe to its :class:`UniverseEvidence` and ``config``
+    gives the significance and the number of universes. Returns a
+    :class:`UniverseVerdict` per universe.
 
-    ML adds value when all six hold. It earns more, but as carry or market risk,
-    when 1, 2, 5 and 6 hold and 3 or 4 fails. Everything else is no detectable
-    edge. Without holdout data the verdict is pending, also when the other
-    conditions already decide it: see :attr:`UniverseVerdict.settled`.
+    Condition 1 needs a positive gap whose p-value is at most ``significance`` after
+    Holm across the universes. Conditions 2 to 6 ask for the sign only: a positive
+    net Sharpe ratio of ``a``; a positive equal-risk gap from spread changes and
+    defaults, both without and with the unexplained part; a positive intercept after
+    market and carry; a positive gap in the holdout; and a positive gap with next
+    month's return.
+
+    ML adds value when all six hold. It earns more, but as carry or market risk, when
+    1, 2, 5 and 6 hold and 3 or 4 fails. Everything else is no detectable edge.
+    Without holdout data the verdict is pending, also when the other conditions
+    already decide it: see :attr:`UniverseVerdict.settled`.
+
+    Raises :class:`ValueError` for another number of universes, a holdout for only
+    some of them, or evidence whose parts do not come from the same two series.
     """
     if len(evidence) != config.decision.universes:
         raise ValueError(f"expected {config.decision.universes} universes, got {len(evidence)}")

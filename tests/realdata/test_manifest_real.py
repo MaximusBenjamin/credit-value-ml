@@ -1,4 +1,4 @@
-"""C01 on the real raw files. Changes nothing.
+"""The real raw files are the ones the manifest names. Changes nothing.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it the test is skipped.
 """

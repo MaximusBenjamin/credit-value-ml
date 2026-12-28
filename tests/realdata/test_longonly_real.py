@@ -1,10 +1,10 @@
-"""C58 and C59 on the real panel: the long-only limits, every development month.
+"""The long-only limits on the real panel, in every development month.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The holdout stays closed. The signal is the published spread ``cs``,
-or zero; no model is involved. Printed are limits, turnover and counts and, as
-C59 asks of the zero signal only, its active share, tracking error and active
-return by year.
+or zero; no model is involved. Printed are limits, turnover and counts and, for
+the zero signal only, its active share, tracking error and active return by
+year.
 """
 
 import os

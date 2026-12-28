@@ -1,14 +1,17 @@
-"""M2 on invented tables: its columns, the batched training, and C43-C46.
+"""M2 on invented tables: its columns, the batched training and the whole path.
 
 Tests that train a net need PyTorch and are skipped without it (it is installed
-on Linux only). They use the GPU when one is visible; C45 and C46 run only there.
+on Linux only). They use the GPU when one is visible; the comparison with L1 where
+inputs interact and the test on a world without mispricing run only there.
 
-C43-C46 run the whole path in the shared artificial world of ``worlds``. C43 and
-C46 use the fixed :data:`SETTINGS`. C44 and C45 compare with L1: there both
+The whole path runs in the shared artificial world of ``worlds``. The tests of a
+planted mispricing and of none use the fixed :data:`SETTINGS`. Where M2 is
+compared with L1, both
 models' settings are chosen as the study chooses them, for each universe by
 itself, over the whole search space, by out-of-fold error and never by a return,
-here on a separate panel. C44 also uses one fold assignment for both models and
-takes 200 panels: set ``CVML_C44`` to run it, on a GPU.
+here on a separate panel. The comparison in the linear world also uses one fold
+assignment for both models and takes 200 panels: set ``CVML_C44`` to run it, on
+a GPU.
 """
 
 import dataclasses
@@ -72,7 +75,7 @@ def _device() -> str:
 
 
 def _needs_gpu() -> None:
-    """C45 and C46 train too many nets for a processor to finish in useful time."""
+    """Skip without a GPU: these tests train too many nets for a processor."""
     if _device() != "cuda":
         pytest.skip("needs the GPU: box run <task> --gpu")
 
@@ -445,12 +448,12 @@ def test_training_and_scoring_refuse_bad_tables(device: str) -> None:
         fitted.predict(holed_X)
 
 
-# C43-C46: the whole path in the shared artificial world.
+# The whole path in the shared artificial world.
 
 ONE_ASSIGNMENT = dataclasses.replace(
     CONFIG, protocol=dataclasses.replace(CONFIG.protocol, fold_assignments=1)
 )
-# The panel the settings of both models are chosen on; C44 judges on later seeds.
+# The panel the settings of both models are chosen on; the comparison judges on later seeds.
 CHOICE_SEED = 999
 # Net settings tried there, drawn from the whole search space.
 DRAWS = 40
@@ -577,7 +580,7 @@ def _c45_errors() -> dict[str, dict[str, float]]:
     return errors
 
 
-# The known failure of C45. Strict, so that the suite reports it if HY ever passes.
+# A known failure. Strict, so that the suite reports it if HY ever passes.
 _C45_FAILS_IN_HY = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,

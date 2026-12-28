@@ -549,7 +549,7 @@ command = [sys.executable, str(home / "worker.py"), str(home)]
 sys.exit(supervise([Unit(f"m/{i:02d}", key) for i in range(units)], command, home / "out"))
 """
 
-# C98: every case ends within this many seconds.
+# Every test ends within this many seconds.
 TIME_LIMIT = 60
 
 

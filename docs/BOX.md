@@ -7,26 +7,30 @@ The box is reached with `ssh`, host `box`. Set `CVML_BOX_HOST` to use another na
 `python3`, [uv](https://docs.astral.sh/uv/) at `~/.local/bin/uv`, a Python 3.12, and a systemd user
 manager with lingering enabled, so that jobs survive a dropped connection.
 
+The machine used for the study runs Linux inside Windows (WSL), where `nvidia-smi` is in
+`/usr/lib/wsl/lib/`. `scripts/box` looks for it there; on a plain Linux machine, change
+`NVIDIA_SMI` at the top of the script.
+
 ## A normal cycle
 
-`<task>` is a short name for your line of work (lower-case letters, digits, `-`, `_`). Different
-names get different folders, so two people can work at once.
+`<name>` is a short name for the job (lower-case letters, digits, `-`, `_`). Different names get
+different folders, so two people can work at once.
 
 ```sh
-scripts/box sync <task>                      # send the committed code
+scripts/box sync <name>                      # send the committed code
 scripts/box env                              # build the environment, once per uv.lock
-scripts/box run <task> -- pytest -q          # start a job
-scripts/box run <task> --gpu -- python scripts/gpu_smoke.py
-scripts/box logs <task> -f                   # follow the latest job until it ends
+scripts/box run <name> -- pytest -q          # start a job
+scripts/box run <name> --gpu -- python scripts/gpu_smoke.py
+scripts/box logs <name> -f                   # follow the latest job until it ends
 scripts/box status                           # jobs, locks, free disk, GPU memory
-scripts/box fetch <task>                     # copy results/ back
+scripts/box fetch <name>                     # copy results/ back
 ```
 
 - `sync` refuses uncommitted or untracked files. It sends exactly one commit.
 - `run` uses the commit checked out here, which must have been synced. It returns as soon as the
   job has started. The command after `--` is run as written, not through a shell; use
   `-- bash -c '...'` for pipes or several commands.
-- `logs <task>` shows the last 100 lines of the latest job (`-n` for more); name a unit to see
+- `logs <name>` shows the last 100 lines of the latest job (`-n` for more); name a unit to see
   another one. With `-f` the exit code is 0 only if the job succeeded.
 - `fetch` copies files under 1 MB from `results/` in the code folder and `$CVML_OUT/results/` into
   this checkout's `results/`. Files left as they came with the commit are skipped. Use
@@ -69,8 +73,8 @@ A job that needs a busy lock waits for it, and its log says so. A job that passe
 is killed, and its log says so. `run` refuses to start with less than 28 GB of disk free.
 `CVML_MIN_FREE_GB` can raise that floor, to try the refusal, but not lower it.
 
-The box also serves other projects. `box` changes nothing outside the project folder apart from its
-own `cvml-*` units and `cvml.slice`. Jobs should do the same.
+`box` changes nothing outside the project folder apart from its own `cvml-*` units and
+`cvml.slice`. Jobs should do the same.
 
 ## Long jobs: completion marks and the supervisor
 
@@ -97,8 +101,8 @@ for unit in task.units:
 - A worker that dies by a signal is replaced for the missing units, and the last unit it finished
   is recomputed and compared, value by value. An exit code with units missing fails at once.
 - Two numbers agree when their difference is at most 1e-6 times their size, or at most
-  `absolute_tolerance`, whichever is larger. The default, 0, is the strict one. Only the tuning,
-  T18 and T18b runs pass `absolute_tolerance=1e-6`: their columns are log spreads, signals,
+  `absolute_tolerance`, whichever is larger. The default, 0, is the strict one. Only the runs that
+  tune and make signals pass `absolute_tolerance=1e-6`: their columns are log spreads, signals,
   probabilities and losses, and a column near zero can differ by more than its own size from
   rounding alone. Never pass it for tables with returns or portfolio weights.
 - It stops after 3 workers in a row that finished nothing, or 10 crashes in one run.
@@ -132,8 +136,8 @@ recomputation that did not agree. Both may be deleted once no job is running.
   data/                        raw and derived data
   envs/<lock-hash>/            one Python environment per uv.lock
   uvcache/  cache/  tmp/       package, CUDA and temporary files
-  work/<task>/<commit12>/      code of exactly one commit
-  out/<task>/<commit12>/       one log per job, plus what jobs write to $CVML_OUT
+  work/<name>/<commit12>/      code of exactly one commit
+  out/<name>/<commit12>/       one log per job, plus what jobs write to $CVML_OUT
   locks/                       gpu.lock, heavy.lock, env.lock
 ```
 

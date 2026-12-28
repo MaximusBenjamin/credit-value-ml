@@ -5,9 +5,10 @@ public data only.
 
 ## The question
 
-With identical bonds, inputs and information dates, does a flexible model of the fair credit spread
-give a better value signal than a linear one, after measured trading costs and in a portfolio one
-could hold?
+With the same bonds, the same columns of information and the same dates on which each was known,
+does a flexible model of the fair credit spread give a better value signal than a linear one, after
+measured trading costs and in a portfolio one could hold? The tree model reads the values of the
+columns; ridge and the neural net read their ranks.
 
 Further questions, on a long-only portfolio, carry, risk control, missing accounts, retuning, the
 training window and predicting spread quintiles, never change that verdict.
@@ -41,7 +42,7 @@ training window and predicting spread quintiles, never change that verdict.
   the holdout.
 
 "Machine learning adds value" is said of a universe only if all of these hold, fixed before any
-result:
+result ([docs/PROTOCOL.md](docs/PROTOCOL.md) says when each rule was fixed):
 
 1. The gap in Sharpe ratio is positive and significant at 5% in the development period, corrected
    for testing two universes.
@@ -98,7 +99,7 @@ and in which order a result is made, is in [docs/README.md](docs/README.md).
 
 | Source | Used for | Terms |
 |---|---|---|
-| [Open Source Bond Asset Pricing](https://openbondassetpricing.com), Hugging Face [`OpenBondAssetPricing/CorporateBonds`](https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds), commit `a287eef0d09d12bd37d9d176fb9e39d6389b6e8a` | all bond data | data [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), code MIT |
+| [Open Source Bond Asset Pricing](https://openbondassetpricing.com), Hugging Face [`OpenBondAssetPricing/CorporateBonds`](https://huggingface.co/datasets/OpenBondAssetPricing/CorporateBonds), commit `a287eef0d09d12bd37d9d176fb9e39d6389b6e8a` | all bond data | data [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the publisher's own code is MIT |
 | [Open Source Asset Pricing](https://www.openassetpricing.com), Hugging Face [`OpenSourceAP/CrossSection`](https://huggingface.co/datasets/OpenSourceAP/CrossSection), commit `ad1dfba5a6d80c4ce53ce6b8127f5a949dda1e40` | stock signals | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 - Dickerson, A., Robotti, C., & Rossetti, G. (2026). The Corporate Bond Factor Replication Crisis.

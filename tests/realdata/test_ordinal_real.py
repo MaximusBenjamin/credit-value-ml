@@ -1,4 +1,4 @@
-"""C84 on the real panel. No model is fitted and no return is read.
+"""The quintile labels on the real panel. No model is fitted and no return is read.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. Derived tables go to a temporary folder, so every run reads the raw file.

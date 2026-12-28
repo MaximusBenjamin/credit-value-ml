@@ -54,11 +54,18 @@ class RawFile:
 
     @property
     def name(self) -> str:
+        """The file name, without folders."""
         return PurePosixPath(self.path).name
 
 
 def load_manifest(path: Path = DEFAULT_PATH) -> dict[str, RawFile]:
-    """Read and check the manifest. The keys are file names."""
+    """The pinned raw files, by file name.
+
+    ``path`` is the manifest, ``config/raw_files.toml`` by default. Returns one
+    :class:`RawFile` per entry, with ``size`` in bytes. Raises
+    :class:`ManifestError` for a malformed manifest or a name listed twice, and
+    :class:`OSError` if it cannot be read.
+    """
     with path.open("rb") as handle:
         raw = tomllib.load(handle)
     entries = raw.get("files")
@@ -105,7 +112,9 @@ def default_dir() -> Path:
 def verify(files: Iterable[RawFile], directory: Path) -> None:
     """Raise unless every file is present, is the pinned one and is read-only.
 
-    Changes nothing. All files are looked at; the error names each one that failed.
+    ``files`` are entries of :func:`load_manifest` and ``directory`` the raw data
+    folder. Changes nothing and returns nothing. All files are looked at, and the
+    :class:`ManifestError` names each one that failed.
     """
     problems = []
     for file in files:
@@ -119,11 +128,13 @@ def verify(files: Iterable[RawFile], directory: Path) -> None:
 
 
 def check_pinned(path: Path) -> str:
-    """Raise unless ``path`` is the pinned file of its name; return its SHA-256.
+    """The SHA-256 of a raw file, after checking that it is the pinned one.
 
-    Size and content are compared with the manifest once per process, and again
-    when the file has been replaced or its size or change time differs. Whether it
-    is read-only is left to :func:`verify`.
+    ``path`` is the file; its name picks the entry of the manifest. Size and content
+    are compared once per process, and again when the file has been replaced or its
+    size or change time differs. Whether it is read-only is left to :func:`verify`.
+    Raises :class:`ManifestError` if the name is not listed, or the file is missing
+    or different.
     """
     file = load_manifest().get(path.name)
     if file is None:
@@ -144,10 +155,13 @@ def check_pinned(path: Path) -> str:
 def fetch(files: Iterable[RawFile], directory: Path) -> list[RawFile]:
     """Download the missing files, check all of them, then make them read-only.
 
-    A file that is there is never downloaded again or overwritten. If one of them
-    is not the pinned file, nothing is downloaded and nothing changes. A download
-    takes its final name only after its size and hash have been checked.
-    Returns the files that were downloaded.
+    ``files`` are entries of :func:`load_manifest` and ``directory`` the raw data
+    folder. Returns the files that were downloaded.
+
+    A file that is there is never downloaded again or overwritten. If one of them is
+    not the pinned file, nothing is downloaded and nothing changes. A download takes
+    its final name only after its size and hash have been checked. Raises
+    :class:`ManifestError` for a different file or a failed download.
     """
     files = list(files)
     missing, problems = [], []
@@ -226,6 +240,12 @@ def _report(files: Mapping[str, RawFile], downloaded: list[RawFile]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run ``verify`` or ``fetch`` from the command line.
+
+    ``argv`` are the arguments, by default those of the process: ``verify`` or
+    ``fetch``, and ``--dir`` for another raw data folder. Returns the exit code: 0
+    when every file is good, 1 after printing what failed.
+    """
     parser = argparse.ArgumentParser(prog="python -m cvml.data.manifest")
     parser.add_argument("command", choices=("verify", "fetch"))
     parser.add_argument("--dir", type=Path, default=None, help="the raw data folder")

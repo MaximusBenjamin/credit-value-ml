@@ -104,7 +104,7 @@ def _monthly(result: sorts.Backtest, month: int) -> dict[str, float]:
     return result.monthly.filter(universe="ig", month=BASE + month).row(0, named=True)
 
 
-# --- C29: turnover, costs and returns by hand -------------------------------------
+# --- turnover, costs and returns by hand -------------------------------------
 
 _HALF_SPREAD = {"a": 0.005, "b": 0.01, "c": 0.002, "d": 0.003, "e": 0.004}
 
@@ -215,7 +215,7 @@ def test_C29_the_weight_is_mcap_e_and_not_sze() -> None:
     )
 
 
-# --- C30: drift -------------------------------------------------------------------
+# --- drift -------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("carried", [False, True], ids=["ranked", "carried"])
@@ -241,7 +241,7 @@ def test_C30_unchanged_portfolio_with_drifting_prices_does_not_trade(carried: bo
     assert _held(result, "b")[3]["carried"] == carried
 
 
-# --- C09: defaults ----------------------------------------------------------------
+# --- defaults ----------------------------------------------------------------
 
 
 def _defaulting(path: dict[int, dict[str, object]], months: int = 7) -> pl.DataFrame:
@@ -788,7 +788,7 @@ def test_holdings_keep_their_rules_on_random_panels(seed: int) -> None:
             leg = now["leg"] if now else 0
 
 
-# --- C83: factors -----------------------------------------------------------------
+# --- factors -----------------------------------------------------------------
 
 
 def test_C83_factors_by_hand_and_a_portfolio_of_half_the_carry_factor() -> None:

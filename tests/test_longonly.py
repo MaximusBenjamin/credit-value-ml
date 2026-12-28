@@ -1,4 +1,4 @@
-"""The long-only portfolio: the limits (C58), a signal that says nothing (C59) and the rules."""
+"""The long-only portfolio: the limits, a signal that says nothing and the rules."""
 
 from dataclasses import replace
 from datetime import datetime

@@ -9,7 +9,12 @@ until ``results/HOLDOUT_OPENED.json`` holds a complete record that matches the
 current settings (see :func:`holdout_opened`), and no settings object can move
 the lock later (see :func:`returns_locked`). The one exception is
 :func:`published_signal_returns`, which reconciles the data with the publisher's
-factor returns and accepts no signal of this study.
+factor returns and accepts no signal of this study. The lock stops accidents,
+not intent: whoever can write that file can open it.
+
+For example, next month's return of every bond-month of the clean panel::
+
+    returns = forward_returns(load_panel())
 """
 
 import hashlib
@@ -76,7 +81,13 @@ class HoldoutRecordError(ValueError):
 def account(
     step: str, rows_in: int, rows_out: int, dropped: Mapping[str, int] | None = None
 ) -> None:
-    """Log a step's rows and raise unless ``in = out + dropped``."""
+    """Log the rows of one step, and raise unless ``rows_in`` = ``rows_out`` + dropped.
+
+    ``step`` names the step in the log and in the error. ``rows_in`` and
+    ``rows_out`` are row counts. ``dropped`` maps each reason for leaving out rows
+    to its count; without it no row may vanish. Returns nothing. Raises
+    :class:`RowAccountError` when rows are unexplained, in either direction.
+    """
     dropped = dict(dropped or {})
     _log.info("%s: rows in %d, out %d, dropped %s", step, rows_in, rows_out, dropped)
     unexplained = rows_in - rows_out - sum(dropped.values())
@@ -88,21 +99,31 @@ def account(
 
 
 def month_index(column: str = "date") -> pl.Expr:
-    """The month index of a date column."""
+    """An expression with the month index of a date column.
+
+    ``column`` names a column of dates. The result is the integer ``year * 12 +
+    month``, null where the date is null.
+    """
     date = pl.col(column)
     return date.dt.year().cast(pl.Int64) * 12 + date.dt.month().cast(pl.Int64)
 
 
 def settings_hash() -> str:
-    """SHA-256 of ``config/study.toml``, as the holdout record must state it."""
+    """SHA-256 of ``config/study.toml``, as 64 hex digits.
+
+    The holdout record must state this value. Raises :class:`OSError` if the file
+    cannot be read.
+    """
     return hashlib.sha256(SETTINGS_PATH.read_bytes()).hexdigest()
 
 
 def holdout_opened() -> bool:
-    """False without a record, True with a good one; any other record raises.
+    """Whether the holdout is open: False without a record, True with a good one.
 
-    A good record is a JSON object with non-empty ``commit``, ``opened_at`` and
-    ``approved_by``, and the :func:`settings_hash` of the settings as they are now.
+    A good record is ``results/HOLDOUT_OPENED.json``: a JSON object with non-empty
+    texts ``commit``, ``opened_at`` and ``approved_by``, and ``settings_hash``, the
+    :func:`settings_hash` of the settings as they are now. Any other file at that
+    place raises :class:`HoldoutRecordError`.
     """
     try:
         text = HOLDOUT_RECORD.read_bytes()
@@ -129,10 +150,14 @@ def holdout_opened() -> bool:
 
 
 def returns_locked(month: pl.Expr, config: Config) -> pl.Expr:
-    """True where a return earned in ``month`` must not be served.
+    """A boolean expression, true where a return earned in a month must not be served.
 
-    While the holdout is closed, ``config`` may end the development period earlier
-    than December 2018, never later: that raises :class:`HoldoutRecordError`.
+    ``month`` is an expression of month indices: the month in which the return is
+    earned. ``config`` gives the end of the development period. While the holdout is
+    closed, months after that end are locked. Once it is open, none is.
+
+    Raises :class:`HoldoutRecordError` for a bad record, and when the holdout is
+    closed and ``config`` ends the development period after December 2018.
     """
     if holdout_opened():
         return pl.lit(False)
@@ -147,7 +172,11 @@ def returns_locked(month: pl.Expr, config: Config) -> pl.Expr:
 
 
 def raw_panel_path() -> Path:
-    """The monthly panel in the raw data folder."""
+    """Where the raw monthly panel lies in the raw data folder.
+
+    The file need not exist. Raises :class:`~cvml.data.manifest.ManifestError` for a
+    malformed manifest.
+    """
     return default_dir() / load_manifest()["main_panel_2026.parquet"].path
 
 
@@ -162,14 +191,24 @@ def _read_columns(path: Path, columns: Sequence[str]) -> pl.DataFrame:
 def forward_returns(panel: pl.DataFrame, config: Config | None = None) -> pl.DataFrame:
     """The return of the month after each row, one output row per input row.
 
-    Pass the whole panel and filter the result: a bond that defaults next month
-    has an ineligible next row, and leaving that row out would lose its loss.
+    ``panel`` needs ``cusip``, ``date``, ``ret_vw``, ``ret_vw_bgn``, ``tret``,
+    ``rfret`` and ``ret_type``, with one row per bond-month. Pass the whole panel
+    and filter the result: a bond that defaults next month has an ineligible next
+    row, and leaving that row out would lose its loss. ``config`` defaults to the
+    settings file.
 
-    Columns ``cusip``, ``date``, ``month`` (of the row), ``status`` and, from the
+    Returns ``cusip``, ``date``, ``month`` (of the row), ``status`` and, from the
     row one month later, ``next_ret_vw``, ``next_ret_vw_bgn``, ``next_tret``,
-    ``next_rfret`` and ``next_ret_type``. The ``next_`` columns are null unless
-    the status is ``next_month``; they can also be null where the publisher left
-    that row's value empty. Sorted by ``cusip`` and ``month``.
+    ``next_rfret`` (decimals per month) and ``next_ret_type``. Sorted by ``cusip``
+    and ``month``.
+
+    ``status`` is :data:`NEXT_MONTH`, :data:`GAP`, :data:`GONE`,
+    :data:`END_OF_SAMPLE` or :data:`LOCKED`. The ``next_`` columns are null unless
+    it is ``next_month``; they can also be null where the publisher left that row's
+    value empty.
+
+    Raises :class:`ValueError` for a missing ``cusip`` or ``date`` or a repeated
+    bond-month, and :class:`HoldoutRecordError` as :func:`returns_locked` does.
     """
     config = config or load_config()
     carried = (*RETURN_COLUMNS, "ret_type")
@@ -187,9 +226,20 @@ def forward_returns(panel: pl.DataFrame, config: Config | None = None) -> pl.Dat
 
 
 def next_month_status(panel: pl.DataFrame) -> pl.DataFrame:
-    """Whether each bond-month has a next month, over the whole panel.
+    """Whether each bond-month has a row one month later, over the whole period.
 
-    Says nothing about returns, so the holdout lock does not apply.
+    ``panel`` needs ``cusip`` and ``date``, with one row per bond-month; other
+    columns are ignored. Returns ``cusip``, ``date``, ``month`` and ``status``, one
+    row per input row, sorted by ``cusip`` and ``month``. ``status`` is one of:
+
+    - ``next_month`` (:data:`NEXT_MONTH`): the bond has a row one month later;
+    - ``gap`` (:data:`GAP`): no row one month later, but a later one;
+    - ``gone`` (:data:`GONE`): no later row, though the panel goes on;
+    - ``end_of_sample`` (:data:`END_OF_SAMPLE`): the row is in the panel's last month.
+
+    It says nothing about returns, so the holdout lock does not apply and
+    :data:`LOCKED` never occurs. Raises :class:`ValueError` for a missing ``cusip``
+    or ``date`` or a repeated bond-month.
     """
     return _join_next(panel, ()).select(*_KEYS, "status")
 
@@ -197,13 +247,20 @@ def next_month_status(panel: pl.DataFrame) -> pl.DataFrame:
 def published_signal_returns(
     signals: str | Sequence[str], path: Path | None = None
 ) -> pl.DataFrame:
-    """Published signals with next month's return over the **whole** period.
+    """The publisher's own signals with next month's return, over the **whole** period.
 
-    For the reconciliation with the publisher's factor returns only. ``signals``
-    must be among :data:`PUBLISHED_SIGNALS`; they are read from the panel file
-    itself, so that no signal of this study can be handed in. Columns ``cusip``,
-    ``date``, ``month``, ``sze``, ``mcap_e``, the signals, ``status``,
-    ``next_ret_vw``, ``next_tret`` and ``next_rfret``.
+    For the reconciliation with the publisher's factor returns only; the holdout
+    lock does not apply. ``signals`` is one name or several of
+    :data:`PUBLISHED_SIGNALS`, each once. ``path`` is the monthly panel file, by
+    default the pinned one in the raw data folder. The signals are read from that
+    file, so that no signal of this study can be handed in.
+
+    Returns ``cusip``, ``date``, ``month``, ``sze``, ``mcap_e`` (market values,
+    million dollars), the signals, ``status`` (see :func:`next_month_status`),
+    ``next_ret_vw``, ``next_tret`` and ``next_rfret`` (decimals per month).
+
+    Raises :class:`ValueError` for any other or a repeated name, or a repeated
+    bond-month in the file.
     """
     names = [signals] if isinstance(signals, str) else list(signals)
     refused = [name for name in names if name not in PUBLISHED_SIGNALS]
@@ -224,11 +281,18 @@ def published_signal_returns(
 
 
 def default_events(panel: pl.DataFrame, config: Config | None = None) -> pl.DataFrame:
-    """Every default, with whether a month-to-month return reaches it.
+    """Every default, and whether a month-to-month return reaches it.
 
-    One row per ``default_evnt`` bond-month: ``cusip``, ``date``, ``month`` and
-    ``reason``: ``reached`` (the bond was not in default one month earlier),
+    ``panel`` needs ``cusip``, ``date`` and ``ret_type``, with one row per
+    bond-month. ``config`` gives the return type of a bond that is not in default.
+
+    Returns ``cusip``, ``date``, ``month`` and ``reason``, one row per
+    ``default_evnt`` bond-month, sorted by ``cusip`` and ``month``. ``reason`` is
+    ``reached`` (the bond was not in default one month earlier),
     ``previous_not_standard``, ``no_row_month_before`` or ``first_row``.
+
+    Raises :class:`ValueError` for a missing ``cusip`` or ``date`` or a repeated
+    bond-month.
     """
     standard = (config or load_config()).universe.eligible_ret_type
     rows = _keyed(panel, ("ret_type",))

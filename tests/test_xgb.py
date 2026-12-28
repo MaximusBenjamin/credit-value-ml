@@ -1,8 +1,9 @@
-"""M1 on invented tables: its settings, columns, losses and repeatability, and C43-C46.
+"""M1 on invented tables: its settings, columns, losses, repeatability and the whole path.
 
-C43-C46 run the whole path in the shared artificial world of ``worlds``. Both M1
+The whole path runs in the shared artificial world of ``worlds``. Both M1
 and L1 there have fixed settings, chosen by their own out-of-fold loss on a
-separate panel, never by a return. C44 takes minutes on 14 processes: set
+separate panel, never by a return. Their comparison where inputs do not
+interact takes minutes on 14 processes: set
 ``CVML_C44`` to run it.
 """
 
@@ -362,13 +363,13 @@ def test_C97_a_unit_repeats_in_new_processes_and_after_other_units(tmp_path: Pat
     assert largest == 0.0
 
 
-# The whole path: artificial panel, features, model, portfolio (C43-C46).
+# The whole path: artificial panel, features, model, portfolio.
 
 CONFIG = load_config()
 ONE_ASSIGNMENT = dataclasses.replace(
     CONFIG, protocol=dataclasses.replace(CONFIG.protocol, fold_assignments=1)
 )
-# The panel the fixed settings are chosen on, and those of C44: the first
+# The panel the fixed settings are chosen on, and those of the comparison: the first
 # C44_PANELS of C44_SEEDS that have a portfolio in every month.
 CHOICE_SEED = 999
 C44_PANELS = 200

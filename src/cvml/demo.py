@@ -56,8 +56,10 @@ def run(
 ) -> dict[str, compare.SharpeDifference]:
     """The gap in yearly Sharpe ratio, M1 minus L1, per universe of a made-up panel.
 
-    Signals are made in every month from the first one with a full training
-    window on. Raises when that leaves too few months to test.
+    ``world`` is the artificial world and ``config`` defaults to the settings file.
+    Signals are made in every month from the first one with a full training window
+    on. Returns a :class:`~cvml.evaluate.compare.SharpeDifference` for ``ig`` and
+    ``hy``. Raises :class:`ValueError` when that leaves too few months to test.
     """
     config = config or load_config()
     data = generate(world, seed=config.base_seed)

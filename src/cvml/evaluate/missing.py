@@ -84,18 +84,23 @@ def compare_missing(
     """M1 minus L1 in yearly net Sharpe ratio, by setting, rows, industry and universe.
 
     ``panel`` is the whole table of :func:`cvml.data.panel.load_panel` and
-    ``signals`` holds every arm of :data:`ARMS`, each with ``cusip``, ``month``
-    (formation month) and ``signal``. A bond-month with a null signal is not
-    scored. Raises on a signal without a bond-month in the panel, when the two
-    models of a setting score different bond-months, when ``complete`` scores a
-    row that ``all`` does not, or when ``noaccounts`` and ``all`` differ. With
-    ``period``, the return months of the signals must be all of its months.
+    ``signals`` maps every arm of :data:`ARMS` to a table with ``cusip``, ``month``
+    (formation month) and ``signal``. A bond-month with a null signal is not scored.
+    ``config`` defaults to the settings file. ``period`` is ``development``,
+    ``holdout`` or nothing; with it, the return months of the signals must be all of
+    its months.
 
-    One row per cell. ``bond_months`` counts the eligible bond-months scored that
-    have a return month, and ``bond_months_lost`` those that the ``all`` arms
-    score on all rows and this cell does not. ``n_months`` counts the return
-    months with a portfolio. The Sharpe ratios are null when those are not all the
-    return months of the signals, or are too few to test.
+    One row per cell: ``model`` (the training setting), ``evaluated_on`` (the rows
+    shown), ``industry`` and ``universe``. ``bond_months`` counts the eligible
+    bond-months scored that have a return month, and ``bond_months_lost`` those that
+    the ``all`` arms score on all rows and this cell does not. ``n_months`` counts
+    the return months with a portfolio. ``sharpe_m1``, ``sharpe_l1``,
+    ``difference``, ``ci_low`` and ``ci_high`` are per year; they are null when those
+    months are not all the return months of the signals, or are too few to test.
+
+    Raises :class:`ValueError` on a signal without a bond-month in the panel, when
+    the two models of a setting score different bond-months, when ``complete``
+    scores a row that ``all`` does not, or when ``noaccounts`` and ``all`` differ.
     """
     config = config or load_config()
     book = prepare(panel, config)
@@ -186,7 +191,13 @@ def main(
     listing_dir: Path | None = None,
     job_dir: Path | None = None,
 ) -> int:
-    """Write ``missing.csv``."""
+    """Write ``missing.csv`` from the saved signals of the run.
+
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds the signal listings and ``job_dir`` is the job folder; both
+    default to those of the run. Returns the exit code, 0. Raises what
+    :func:`compare_missing` and :func:`~cvml.run_signals.load_signals` raise.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.missing")
     add_period_argument(parser)

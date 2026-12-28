@@ -102,7 +102,7 @@ def test_real_l0_mean_monthly_r2_is_in_the_expected_band(
     designs: dict[str, npt.NDArray[np.float64]],
     target: npt.NDArray[np.float64],
 ) -> None:
-    """The planner's probe of this regression gave 0.41 (IG) and 0.42 (HY)."""
+    """A rough first run of this regression gave 0.41 (IG) and 0.42 (HY)."""
     eligible, high_yield = features["eligible"].to_numpy(), features["hy"].to_numpy()
     month = features["month"].to_numpy()
     first_development = CONFIG.periods.development.first.index

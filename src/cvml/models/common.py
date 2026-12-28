@@ -35,10 +35,12 @@ Loss = Literal["squared", "huber", "ordinal"]
 
 
 def target(panel: pl.DataFrame) -> pl.Series:
-    """``y``: log spread minus its mean over the eligible bonds of the month and universe.
+    """What the models learn: log spread minus its mean in the month and universe.
 
-    ``panel`` holds ``cs``, ``month``, ``hy`` and ``eligible``. Missing where a
-    row is not eligible.
+    ``panel`` needs ``cs``, ``month``, ``hy`` and ``eligible``. Returns the column
+    ``y``, one value per row: the natural logarithm of ``cs`` minus the mean
+    logarithm over the eligible bonds of the month and universe. Missing where a row
+    is not eligible.
     """
     log = pl.col("cs").cast(pl.Float64).log()
     mean = log.filter(pl.col("eligible")).mean().over("month", "hy")
@@ -46,7 +48,11 @@ def target(panel: pl.DataFrame) -> pl.Series:
 
 
 def in_play(panel: pl.DataFrame, universe: str) -> NDArray[np.bool_]:
-    """The eligible rows of ``universe``, ``ig`` or ``hy``, as a mask over ``panel``."""
+    """A boolean mask over the panel: the eligible rows of one universe.
+
+    ``panel`` needs ``eligible`` and ``hy``. ``universe`` is ``ig`` or ``hy``; any
+    other value raises :class:`ValueError`.
+    """
     if universe not in ("ig", "hy"):
         raise ValueError(f"unknown universe: {universe!r}")
     mask = pl.col("eligible") & (pl.col("hy") == (universe == "hy"))
@@ -54,13 +60,21 @@ def in_play(panel: pl.DataFrame, universe: str) -> NDArray[np.bool_]:
 
 
 def unit_seed(text: str, base_seed: int) -> int:
-    """A seed below 2**31 from ``text``, the same in every process and on every machine."""
+    """A seed below 2**31, the same in every process and on every machine.
+
+    ``text`` names what is seeded and ``base_seed`` is the study's seed.
+    """
     digest = hashlib.sha256(f"{base_seed}|{text}".encode()).digest()
     return int.from_bytes(digest[:4], "big") >> 1
 
 
 def folds_digest(keys: pl.DataFrame, config: Config) -> str:
-    """For a checkpoint key: every row's ``cusip``, ``month`` and folds, in order."""
+    """A hash of who is in which fold, for the key of a saved unit of work.
+
+    ``keys`` needs ``cusip``, ``month``, ``permno`` and ``issuer_cusip`` and the
+    ``date`` column. ``config`` gives the folds. Returns 64 hex digits over every
+    row's ``cusip``, ``month`` and folds, in order.
+    """
     digest = hashlib.sha256("\n".join(keys["cusip"].cast(pl.String).to_list()).encode())
     digest.update(keys["month"].to_numpy().astype("<i8").tobytes())
     digest.update(assign_folds(keys, config).astype("<i8").tobytes())
@@ -68,10 +82,12 @@ def folds_digest(keys: pl.DataFrame, config: Config) -> str:
 
 
 def retuning_date(month: int, protocol: Literal["a", "b"], config: Config) -> int:
-    """The retuning date whose settings the formation month ``month`` uses.
+    """The retuning date whose settings a formation month uses, as a month index.
 
-    Protocol B takes the latest of ``models.retune_months`` at or before it,
-    protocol A the January of its year.
+    ``month`` is the formation month and ``protocol`` is ``a`` or ``b``. Protocol B
+    takes the latest of ``models.retune_months`` of ``config`` at or before the
+    month, protocol A the January of its year. Any other ``protocol`` raises
+    :class:`ValueError`.
     """
     if protocol == "a":
         return (month - 1) // 12 * 12 + 1
@@ -99,17 +115,26 @@ def fit_splits(
     device: str = "cpu",
     columns: Sequence[str] | None = None,
 ) -> pl.DataFrame:
-    """Fit ``model`` with ``settings`` on every split and predict its score rows.
+    """Fit one model with one set of settings on every split and predict.
 
-    ``X`` holds the inputs that model reads and ``y`` the target, four columns of
-    0 and 1 for the ``ordinal`` loss; both have one row per panel row. ``unit`` is
-    the seed text: the name of the unit of work without the model. ``columns``
-    names the columns of ``X`` for ``m1`` where they are not all the inputs, so
-    that it still knows which of them is a category.
+    ``model`` is ``l1``, ``m1`` or ``m2``. ``X`` holds the inputs that model reads and
+    ``y`` the target, four columns of 0 and 1 for the ``ordinal`` loss; both have one
+    row per panel row. ``splits`` come from :mod:`cvml.models.protocol` and
+    ``settings`` holds the tuned settings of the model, as in its ``SPACE``.
+
+    ``unit`` is the seed text: the name of the unit of work without the model.
+    ``base_seed`` is the study's seed. ``loss`` is ``squared``, ``huber`` or
+    ``ordinal``; ``huber`` needs ``huber_slope``. ``seeds`` is how many seeds are
+    fitted on each split, and ``device`` is ``cpu`` or ``cuda``. ``columns`` names
+    the columns of ``X`` for ``m1`` where they are not all the inputs, so that it
+    still knows which of them is a category.
 
     Returns one row per split, seed and scored row: ``row`` (the position in the
-    panel), ``assignment``, ``fold``, ``seed``, and ``predicted``, or ``p1`` to
-    ``p4``, the probability of being above each cut.
+    panel), ``assignment``, ``fold``, ``seed``, and ``predicted``, in units of the
+    target, or ``p1`` to ``p4``, the probability of being above each cut.
+
+    Raises :class:`ValueError` for an unknown model, for ``l1`` with another loss or
+    more than one seed, and what the model raises on bad settings or data.
     """
     if model == "m2":
         # Imported here: the module needs PyTorch to train.

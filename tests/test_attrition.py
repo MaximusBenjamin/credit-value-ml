@@ -1,4 +1,4 @@
-"""C57: bonds that vanish, their filled-in returns and the comparison repeated with them."""
+"""Bonds that vanish, their filled-in returns and the comparison repeated with them."""
 
 import os
 from dataclasses import replace

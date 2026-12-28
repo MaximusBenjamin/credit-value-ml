@@ -17,8 +17,10 @@ Please cite:
 - Chen, A. Y., & Zimmermann, T. (2022). Open Source Cross-Sectional Asset Pricing. *Critical
   Finance Review* 11(2), 207-264.
 
-The licences are the ones each repository states for itself. Results in this repository are
-derived from these files; the files themselves are not redistributed here.
+The licences are the ones each repository states for itself, for its data. The publisher of the
+bond data states MIT for its own code; that is the licence of their code, not of the code here.
+Results in this repository are derived from these files; the files themselves are not
+redistributed here.
 
 ## Files
 

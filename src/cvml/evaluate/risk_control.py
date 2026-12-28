@@ -74,11 +74,12 @@ _ARMS = ("l1", "m1")
 def volatility_cells(book: sorts.Book, panel: pl.DataFrame) -> pl.DataFrame:
     """The return volatility of each duration x spread cell, by universe and year.
 
-    ``book`` is :func:`cvml.portfolio.sorts.prepare` of ``panel``. Columns
-    ``universe``, ``year`` (of the returns), ``duration_cell``, ``spread_cell``,
-    ``rows`` (bond-months), ``md_dur``, ``cs`` and ``dts`` (their means at
-    formation) and ``volatility`` (monthly, decimal). Months with fewer than
-    ``min_bonds_per_month`` eligible bonds in a universe are left out.
+    ``book`` is :func:`cvml.portfolio.sorts.prepare` of ``panel``, and ``panel`` the
+    table of :func:`cvml.data.panel.load_panel` (``md_dur`` is read from it).
+    Returns ``universe``, ``year`` (of the returns), ``duration_cell``,
+    ``spread_cell``, ``rows`` (bond-months), ``md_dur`` (years), ``cs`` and ``dts``
+    (their means at formation) and ``volatility`` (monthly, decimal). Months with
+    fewer than ``min_bonds_per_month`` eligible bonds in a universe are left out.
     """
     minimum = book.config.portfolio.min_bonds_per_month
     rows = _bonds(book, panel).filter(pl.len().over("month", "hy") >= minimum)
@@ -110,9 +111,9 @@ def volatility_forecasts(cells: pl.DataFrame, period: Period) -> pl.DataFrame:
     """How far each forecast of cell volatility is from what happened.
 
     ``cells`` is the output of :func:`volatility_cells`. Every year of ``period``
-    that has an earlier year is forecast from a fit on all earlier years. Columns
-    ``universe``, ``predictor``, ``year`` (null: all forecast years together),
-    ``cells`` and ``rmse``.
+    that has an earlier year is forecast from a fit on all earlier years. Returns
+    ``universe``, ``predictor`` (a key of :data:`PREDICTORS`), ``year`` (null: all
+    forecast years together), ``cells`` and ``rmse`` (of the monthly volatility).
     """
     rows: list[tuple[str, str, int | None, int, float]] = []
     for universe in sorts.UNIVERSES:
@@ -148,9 +149,10 @@ def volatility_forecasts(cells: pl.DataFrame, period: Period) -> pl.DataFrame:
 def dts_elasticity(cells: pl.DataFrame, period: Period, config: Config) -> pl.DataFrame:
     """The slope of log cell volatility on log DTS: 1 when volatility scales with DTS.
 
-    Over all cells of the years of ``period``, per universe, with an interval from
-    standard errors clustered by year. Columns ``universe``, ``elasticity``,
-    ``ci_low``, ``ci_high`` and ``cells``.
+    Over all cells of :func:`volatility_cells` in the years of ``period``, per
+    universe, with an interval at the significance of ``config`` from standard errors
+    clustered by year. Returns ``universe``, ``elasticity``, ``ci_low``, ``ci_high``
+    and ``cells``.
     """
     rows = []
     years = pl.col("year").is_between(period.first.year, period.last.year)
@@ -177,9 +179,11 @@ def neutral_quintiles(
 ) -> pl.DataFrame:
     """``cusip``, ``month`` and ``signal``: the quintile of the neutralised signal.
 
-    ``signal`` is as for :func:`cvml.portfolio.sorts.backtest`; sorting on the
-    result with ``neutral=False`` holds exactly these quintiles. ``scheme`` is one
-    of :data:`SCHEMES`.
+    ``book`` is :func:`cvml.portfolio.sorts.prepare` of ``panel``, which gives
+    ``md_dur``. ``signal`` is as for :func:`cvml.portfolio.sorts.backtest`; sorting
+    on the result with ``neutral=False`` holds exactly these quintiles. ``scheme`` is
+    a key of :data:`SCHEMES`. Raises :class:`ValueError` for a NaN or infinite
+    signal and :class:`KeyError` for another scheme.
     """
     if signal.filter(pl.col("signal").is_nan() | pl.col("signal").is_infinite()).height:
         raise ValueError("a signal is NaN or infinite")
@@ -219,16 +223,16 @@ def control_table(
 ) -> pl.DataFrame:
     """What each signal's portfolio is still exposed to under each scheme.
 
-    ``panel`` is every row of :func:`cvml.data.panel.load_panel`; ``signals`` maps
-    an arm to its signal table. The portfolios earn their returns in the months of
-    ``period``. Columns ``arm``, ``universe``, ``scheme``, ``measure``,
-    ``value``, ``ci_low``, ``ci_high`` and ``months``.
+    ``panel`` is every row of :func:`cvml.data.panel.load_panel`; ``signals`` maps an
+    arm to its signal table. The portfolios earn their returns in the months of
+    ``period``; ``config`` is the settings. Returns ``arm``, ``universe``,
+    ``scheme``, ``measure``, ``value``, ``ci_low``, ``ci_high`` and ``months``.
 
     Measures: ``dts_net`` and ``duration_net``, the mean over months of the long
     leg's weighted average minus the short leg's (a carried bond that cannot be
-    ranked has no current value and is left out); ``dts_abs`` and
-    ``duration_abs``, the mean of its absolute value; ``market_beta``, the slope of
-    the gross return on the universe's market factor; ``sharpe_net``, yearly,
+    ranked has no current value and is left out); ``dts_abs`` and ``duration_abs``,
+    the mean of its absolute value (durations in years); ``market_beta``, the slope
+    of the gross return on the universe's market factor; ``sharpe_net``, yearly,
     after costs, without an interval. The intervals are those of the EWC test.
     """
     book = sorts.prepare(panel, config)
@@ -339,7 +343,12 @@ def main(
     listing_dir: Path | None = None,
     job_dir: Path | None = None,
 ) -> int:
-    """Write ``risk_control.csv``: the three tables of this module, told apart by ``table``."""
+    """Write ``risk_control.csv``: the three tables of this module, told apart by ``table``.
+
+    ``argv`` are the arguments, ``--period development`` or ``--period holdout``.
+    ``listing_dir`` holds the signal listings and ``job_dir`` is the job folder; both
+    default to those of the run. Returns the exit code, 0.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.risk_control")
     add_period_argument(parser)

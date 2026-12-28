@@ -85,7 +85,15 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Arm:
-    """What one variant is, apart from what it shares with its model."""
+    """What one variant is, apart from what it shares with its model.
+
+    ``model`` is ``l1``, ``m1`` or ``m2`` and ``loss`` what it is fitted by.
+    ``tuned``: it has tuning studies of its own. ``signals``: it makes signals.
+    ``repeat`` numbers a repeated tuning. ``fixed``: one setting for every month.
+    ``long``: it trains on every past month. ``complete_rows``: only rows with every
+    input. ``accounts``: it sees the account inputs. ``gpu``: it is trained on the
+    GPU.
+    """
 
     model: common.ModelName
     loss: common.Loss = "squared"
@@ -151,7 +159,12 @@ Floats = NDArray[np.float64]
 
 
 def listed_arms(period: str, arms: Iterable[str] | None = None) -> list[str]:
-    """The arms of a period, in the order of :data:`ARMS`: the holdout has no repeats."""
+    """The arms of a period, in the order of :data:`ARMS`: the holdout has no repeats.
+
+    ``period`` is ``development`` or ``holdout`` and ``arms`` some of :data:`ARMS`,
+    all of them when not given. Raises :class:`ValueError` for a name that is not an
+    arm.
+    """
     wanted = set(ARMS if arms is None else arms)
     unknown = wanted - set(ARMS)
     if unknown:
@@ -177,11 +190,13 @@ def studies(
 ) -> list[tune.Study]:
     """The tuning studies of an arm, IG first; none for an arm without tuning.
 
-    M1-fixed has one study a universe, filed under :data:`FIXED_DATE` and scored
-    on ``models.fixed_score_months``; the holdout has none. A repeat is tuned at
-    ``models.repeat_dates``. The other arms are tuned at every retuning date that
-    protocol B uses. M1-huber's threshold and the device are not set here.
-    ``months`` are some of the formation months of ``period``.
+    ``name`` is a key of :data:`ARMS`, ``period`` is ``development`` or ``holdout``,
+    ``config`` defaults to the settings file and ``months`` are some of the formation
+    months of the period. M1-fixed has one study a universe, filed under
+    :data:`FIXED_DATE` and scored on ``models.fixed_score_months``; the holdout has
+    none. A repeat is tuned at ``models.repeat_dates``. The other arms are tuned at
+    every retuning date that protocol B uses. M1-huber's threshold and the device are
+    not set here. Raises :class:`KeyError` for another name.
     """
     config = config or load_config()
     arm = ARMS[name]
@@ -219,8 +234,10 @@ def swap_units(
 ) -> list[str]:
     """``swap/<universe>/<date>/<source>``: every date's settings at every other date.
 
-    The dates are those of M1's studies in the development run, and ``fixed`` is a
-    source at each of them. The holdout has no swap.
+    ``period`` is ``development`` or ``holdout``, ``config`` defaults to the settings
+    file and ``months`` are some of the formation months. The dates are those of M1's
+    studies in the development run, and ``fixed`` is a source at each of them. The
+    holdout has no swap.
     """
     config = config or load_config()
     if period != _DEVELOPMENT:
@@ -274,15 +291,19 @@ def run(
 ) -> int:
     """Run the stages under ``job_dir/run`` and write the results; 0 when all is complete.
 
-    ``listing_dir`` holds the ``signals.json`` of ``period`` and
-    ``development_dir`` the ``variants.json`` of the development run, which only
-    the holdout reads; both default to the repository's ``results``. ``arms`` are
-    some of :data:`ARMS`; the swap is run when ``m1-fixed`` is among them.
+    ``period`` is ``development`` or ``holdout``, ``job_dir`` the job folder,
+    ``commit`` the commit id of the code and ``months`` some formation months (all
+    when not given). ``arms`` are some of :data:`ARMS`; the swap is run when
+    ``m1-fixed`` is among them. ``listing_dir`` holds the ``signals.json`` of
+    ``period`` and ``development_dir`` the ``variants.json`` of the development run,
+    which only the holdout reads; both default to the repository's ``results``.
     ``panel_file`` and ``stock_file`` name the raw tables that the development run
-    read, when they are not the pinned ones. ``gpu_device`` is where M1-long and
-    the nets are trained.
+    read, when they are not the pinned ones. ``worker`` starts a worker process and
+    ``gpu_device`` is where M1-long and the nets are trained.
 
-    Raises if the development run was made with other settings, raw files or folds.
+    Returns 1 when the raw files do not verify or a stage fails. Raises
+    :class:`ValueError` if the development run was made with other settings, raw
+    files or folds, or for a wrong month or arm.
     """
     run_signals.check_period(period)
     config = load_config()
@@ -375,7 +396,7 @@ def run(
 
     folder = run_signals.results_dir(period, job_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    out = job_dir.parents[1]  # a job folder is out/<task>/<commit12>
+    out = job_dir.parents[1]  # a job folder is out/<name>/<commit12>
     signalled = [name for name in names if ARMS[name].signals]
     trials = {name: _tune_stage(name) for name in names if ARMS[name].tuned}
     if _SWAP in stages:
@@ -924,7 +945,12 @@ _WORKERS = {"tune": _tune_worker, _SWAP: _swap_worker, "fits": _fits_worker}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """The run, or with ``--worker <spec> <task file>`` one worker of it."""
+    """The run, or with ``--worker <spec> <task file>`` one worker of it.
+
+    ``argv`` are the arguments, by default those of the command line: ``--period``
+    and ``--month YYYY-MM``. A run needs ``CVML_OUT`` and ``CVML_COMMIT``. Returns
+    the exit code of :func:`run`, or 0 for a worker.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if argv[:1] == ["--worker"]:

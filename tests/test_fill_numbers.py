@@ -1,4 +1,4 @@
-"""The script that fills numbers from result files (C68), and the numbers of ``checks.csv``."""
+"""The script that fills numbers from result files, and the numbers of ``checks.csv``."""
 
 import csv
 import functools
@@ -180,7 +180,7 @@ def test_every_check_names_a_test_that_exists() -> None:
 
 
 def test_c45_hy_bonds_a_month(monkeypatch: pytest.MonkeyPatch) -> None:
-    """HY bonds a month on the panel that C45 judges, and with four times its issuers."""
+    """HY bonds a month on the panel that judges M2 against L1, and with four times its issuers."""
     counted = {}
     for suffix, times in (("", 1), ("_four_times", 4)):
         issuers = times * SyntheticSettings().n_issuers

@@ -1,8 +1,8 @@
-"""L0 and L1 on invented tables: their columns, their fits, and C43 and C46.
+"""L0 and L1 on invented tables: their columns, their fits and the whole path.
 
-C43 and C46 run the whole path in the shared artificial world of ``worlds``.
+The tests of the whole path run in the shared artificial world of ``worlds``.
 The planted mispricing is stronger than the world's default for L0
-(:data:`worlds.PLANTED_SD`). C44 compares M1 with L1 and is with M1's tests.
+(:data:`worlds.PLANTED_SD`). The comparison of M1 with L1 is with M1's tests.
 """
 
 import logging
@@ -329,7 +329,7 @@ def test_models_refuse_rows_that_are_not_eligible(make: Callable[[], Model]) -> 
         model.predict(holed_X)
 
 
-# C43 and C46: the whole path on the artificial panel.
+# The whole path on the artificial panel.
 
 
 @cache

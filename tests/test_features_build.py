@@ -1,4 +1,4 @@
-"""C21-C25, the input registry and both model forms, on invented tables."""
+"""The input registry, what it refuses and both model forms, on invented tables."""
 
 import copy
 import math
@@ -302,7 +302,7 @@ def test_stock_signals_are_those_of_the_month_before() -> None:
     assert table["Beta"].to_list() == [1.5, 2.5]
 
 
-# C21 and C22: nothing from the future, and no return that was not yet known.
+# Nothing from the future, and no return that was not yet known.
 
 
 def _scrambled(t: int, rng: np.random.Generator) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -396,7 +396,7 @@ def test_C22_vol12_ignores_the_return_of_its_own_and_later_months() -> None:
     assert vol12(t, t + 1) > 1.0
 
 
-# C24: calendar months.
+# Calendar months.
 
 
 def _vol12(rows: Sequence[dict[str, Any]]) -> list[float | None]:
@@ -437,7 +437,7 @@ def test_C24_a_month_without_a_return_or_a_treasury_return_is_no_value() -> None
     assert _vol12(rows)[-1] == pytest.approx(statistics.stdev([v / 100 for v in range(2, 8)]))
 
 
-# C25 and the linear form.
+# The tree form and the linear form.
 
 
 def test_C25_missing_inputs_keep_the_row() -> None:
