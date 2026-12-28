@@ -89,13 +89,18 @@ publisher's value signals and unadjusted price-based signals, and anything about
 Duration is banned too: calculated at the bond's own yield, together with maturity it gives away the
 spread.
 
+XGBoost, ridge and the neural net are given the same input columns: the trees read their values,
+ridge and the net their ranks.
+
 ## Tuning and costs
 
 Ridge, XGBoost and the neural net are tuned alike: 100 settings, every January and July, from
 earlier months only and never from a return. The first 25 settings are the same at every date. Under
 protocol B a model trains on 12 months, weights halving every 3 months, in five folds, with five
-different fold assignments. Measured trading costs are taken off; half and twice their size are shown
-beside them.
+different fold assignments. The five folds are groups of issuers, so that no issuer is trained on and
+scored by the same model. Measured trading costs are taken off; half and twice their size are shown
+beside them. The cost of a trade is half the bond's own dealer bid-ask spread, or, where that is
+missing, half the median spread of a group of similar bonds.
 
 ## When each rule was fixed
 
