@@ -621,7 +621,7 @@ def _stated_evidence(holds: tuple[bool, ...], p_value: float = 0.001) -> Univers
     )
 
 
-def _plan_rule(holds: tuple[bool, ...]) -> str:
+def _protocol_rule(holds: tuple[bool, ...]) -> str:
     """The decision rule of ``docs/PROTOCOL.md``, written out a second time."""
     one, two, three, four, five, six = holds
     if one and two and three and four and five and six:
@@ -639,7 +639,7 @@ def test_C82_every_combination_of_the_six_conditions_in_two_universes() -> None:
         judged = compare.verdict({"IG": built[ig], "HY": built[hy]}, CONFIG)
         for name, holds in (("IG", ig), ("HY", hy)):
             found = judged[name]
-            assert found.verdict == _plan_rule(holds), (name, ig, hy)
+            assert found.verdict == _protocol_rule(holds), (name, ig, hy)
             assert tuple(found.conditions[c] for c in Condition) == holds
             assert found.failed == tuple(c for c in Condition if not holds[c - 1])
             seen.add(found.verdict)
@@ -683,7 +683,7 @@ def test_C82_without_holdout_the_verdict_is_pending(holds: tuple[bool, ...]) -> 
 
 @pytest.mark.parametrize("holds", list(itertools.product([True, False], repeat=6)))
 def test_a_verdict_is_settled_only_when_no_holdout_could_change_it(holds: tuple[bool, ...]) -> None:
-    either = {_plan_rule((*holds[:4], holdout, holds[5])) for holdout in (True, False)}
+    either = {_protocol_rule((*holds[:4], holdout, holds[5])) for holdout in (True, False)}
     expected = either.pop() if len(either) == 1 else None
     universe = _stated_evidence(holds)
     assert _judge(universe).settled == expected

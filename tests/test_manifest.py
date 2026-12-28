@@ -195,7 +195,7 @@ def test_C02_fetch_and_verify_rules_over_many_cases(contents: list[bytes], data:
         assert not list(directory.rglob("*.part"))
 
 
-def test_the_committed_manifest_pins_the_planned_files() -> None:
+def test_the_committed_manifest_pins_the_study_files() -> None:
     files = load_manifest()
     assert sorted(files) == [
         "Predictors.parquet",

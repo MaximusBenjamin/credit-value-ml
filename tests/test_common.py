@@ -108,7 +108,7 @@ def test_folds_digest_covers_the_bonds_the_months_and_the_folds() -> None:
 # --- the calendar ------------------------------------------------------------
 
 
-def test_C47_formation_months_use_the_dates_of_the_test_plan() -> None:
+def test_C47_formation_months_use_the_stated_retuning_dates() -> None:
     months = (_month(2007, 12), _month(2008, 1), _month(2008, 6), _month(2008, 7))
     assert [common.retuning_date(month, "b", CONFIG) for month in months] == [
         _month(2007, 7),

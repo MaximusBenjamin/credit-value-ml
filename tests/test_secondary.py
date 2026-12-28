@@ -420,7 +420,7 @@ def _read(world: World, name: str) -> pl.DataFrame:
     return pl.read_csv(world.job / "results" / "dev" / f"{name}.csv", infer_schema_length=None)
 
 
-def test_every_table_of_the_task_is_written(world: World) -> None:
+def test_every_secondary_table_is_written(world: World) -> None:
     written = {path.stem for path in (world.job / "results" / "dev").iterdir()}
     assert written == {
         "comparison",

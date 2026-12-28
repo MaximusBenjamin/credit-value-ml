@@ -47,7 +47,7 @@ def _bonds(rows: list[tuple[str, int, int, float | None]]) -> pl.DataFrame:
     )
 
 
-def test_the_sixteen_columns_of_the_plan_and_no_other(tmp_path: Path) -> None:
+def test_the_sixteen_approved_columns_and_no_other(tmp_path: Path) -> None:
     assert len(equity.SIGNALS) == len(set(equity.SIGNALS)) == 16
     assert list(STOCK_SCHEMA) == ["permno", "yyyymm", *equity.SIGNALS]
     extra = _stock([(1, 202001, 1.0)]).with_columns(Price=pl.lit(2.0))

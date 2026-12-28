@@ -122,7 +122,7 @@ def _no_stock(rows: Sequence[tuple[int, int, float | None]] = ()) -> pl.DataFram
 # The registry.
 
 
-def test_the_registry_is_section_4_3_and_nothing_else() -> None:
+def test_the_registry_is_exactly_the_approved_inputs() -> None:
     bond = ["log_tmat", "log_age", "log_fce_val", "call", "144a"]
     bond += ["spc_rat", "mdc_rat", "ff17num"]
     risk = ["dvol", "rvol", "vol12"]

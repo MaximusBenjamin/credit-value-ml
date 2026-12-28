@@ -44,7 +44,7 @@ TABLES = list(_tables(_raw()))
 LEAVES = list(_leaves(_raw()))
 
 
-def test_study_file_holds_the_planned_settings() -> None:
+def test_study_file_holds_the_fixed_settings() -> None:
     config = load_config()
     assert config.periods.warmup.first == Month(2002, 8)
     assert config.periods.warmup.last == Month(2007, 12)
@@ -87,7 +87,7 @@ def test_the_replaced_t_statistic_threshold_is_refused() -> None:
         parse_config(raw)
 
 
-def test_period_lengths_match_the_plan() -> None:
+def test_period_lengths_match_the_protocol() -> None:
     periods = load_config().periods
     assert periods.development.last.index - periods.development.first.index + 1 == 132
     assert periods.holdout.last.index - periods.holdout.first.index + 1 == 83
