@@ -176,7 +176,8 @@ def _assert_same_units(first: Path, second: Path) -> None:
 def complete(tmp_path_factory: pytest.TempPathFactory) -> Done:
     """Every formation month of the development period."""
     job = _job(tmp_path_factory.mktemp("complete"))
-    assert _run(job, None) == 0
+    # The worker builds the inputs, so it is there that C20 needs the holdout closed.
+    assert _run(job, None, worker=_worker("closed", 0, job / "HOLDOUT_OPENED.json")) == 0
     return _done(job)
 
 
@@ -322,8 +323,13 @@ def test_C20_no_table_of_the_run_holds_a_value_of_a_holdout_month(complete: Done
 
 @pytest.mark.parametrize("call", ["run", "main", "signals", "inputs", "stage", "results"])
 def test_C20_the_holdout_period_is_refused_while_it_is_locked(
-    call: str, short: Done, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    call: str,
+    short: Done,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(calendar, "HOLDOUT_RECORD", tmp_path / "HOLDOUT_OPENED.json")
     where = {"listing_dir": short.results, "job_dir": short.job}
     calls = {
         "run": lambda: run_signals.run("holdout", job_dir=_job(tmp_path), commit=COMMIT),
@@ -1007,6 +1013,8 @@ def test_C49_resume_with_something_changed_is_refused(
     capfd.readouterr()
     files, options = _files(), {}
     if changed == "settings":
+        # A record of an opened holdout names the settings it was made with.
+        monkeypatch.setattr(calendar, "HOLDOUT_RECORD", tmp_path / "HOLDOUT_OPENED.json")
         monkeypatch.setattr(calendar, "settings_hash", lambda: "other settings")
         name, code = "settings_hash", _run(job, [FIRST])
     elif changed == "commit":
@@ -1098,6 +1106,8 @@ if __name__ == "__main__":
         time.sleep(600)
     elif how == "pools":
         _noting_pools(marker, sys.argv[5])
+    elif how == "closed":
+        calendar.HOLDOUT_RECORD = marker  # not there
     elif "@" in how:
         mode, stage, number = how.split("@")
         _stopping(mode, stage, int(number), marker)

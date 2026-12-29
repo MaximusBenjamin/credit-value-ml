@@ -40,6 +40,15 @@ MONTH = CONFIG.periods.development.first.index - 1
 # The last one: late windows hold the most rows.
 LATE = CONFIG.periods.development.last.index - 1
 UNIVERSES = ("ig", "hy")
+# A worker whose holdout is closed: it builds the inputs in a process of its own.
+CLOSED_WORKER = """
+import sys
+from pathlib import Path
+from cvml import run_signals
+from cvml.data import calendar
+calendar.HOLDOUT_RECORD = Path(sys.argv[1])
+sys.exit(run_signals.main(sys.argv[2:]))
+"""
 full_run = pytest.mark.skipif(
     "CVML_REAL_RUN" not in os.environ or not os.environ.get("CVML_GPU_FRACTION"),
     reason="set CVML_REAL_RUN in a --gpu --heavy job: every model for one month, hours",
@@ -65,6 +74,7 @@ def done(tmp_path_factory: pytest.TempPathFactory) -> Done:
         commit=os.environ["CVML_COMMIT"],
         months=[MONTH],
         derived=root / "derived",
+        worker=(sys.executable, "-c", CLOSED_WORKER, str(root / "HOLDOUT_OPENED.json")),
         models=(),
     )
     assert code == 0

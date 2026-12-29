@@ -7,6 +7,7 @@ daily panel after 2018-12-31. The counts and yearly medians cover every year.
 
 import os
 import resource
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 
@@ -17,6 +18,15 @@ from cvml.data import calendar, daily, panel
 
 LAST_OPEN_DAY = date(2018, 12, 31)
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def closed_holdout(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Closed whatever the repository holds, from before the panel is built."""
+    record = tmp_path_factory.mktemp("lock") / "HOLDOUT_OPENED.json"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "HOLDOUT_RECORD", record)
+        yield
 
 
 @pytest.fixture(scope="module")

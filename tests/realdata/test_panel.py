@@ -7,6 +7,7 @@ after 2018-12, and C04 takes its medians over the development period.
 
 import logging
 import os
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,15 @@ from cvml.data import calendar, panel
 CONFIG = load_config()
 DEVELOPMENT_END = CONFIG.periods.development.last.index
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def closed_holdout(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Closed whatever the repository holds, from before the panel is built."""
+    record = tmp_path_factory.mktemp("lock") / "HOLDOUT_OPENED.json"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "HOLDOUT_RECORD", record)
+        yield
 
 
 @pytest.fixture(scope="module")

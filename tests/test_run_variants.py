@@ -629,7 +629,10 @@ def test_the_holdout_has_no_repeats_no_swap_and_no_fixed_study() -> None:
         run_variants.listed_arms("development", ["m3"])
 
 
-def test_C20_the_holdout_is_refused_while_it_is_locked(tmp_path: Path) -> None:
+def test_C20_the_holdout_is_refused_while_it_is_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(calendar, "HOLDOUT_RECORD", tmp_path / "HOLDOUT_OPENED.json")
     with pytest.raises(calendar.HoldoutRecordError, match="the holdout is locked"):
         run_variants.run("holdout", job_dir=tmp_path, commit=COMMIT)
     with pytest.raises(SystemExit):

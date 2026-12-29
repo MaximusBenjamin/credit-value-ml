@@ -10,6 +10,7 @@ of the shuffles are printed, never the return of a signal.
 import os
 import resource
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,15 @@ CONFIG = load_config()
 FIRST_RETURN_MONTH = 2002 * 12 + 9
 LAST_RETURN_MONTH = CONFIG.periods.development.last.index
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def closed_holdout(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Closed whatever the repository holds, from before the panel is built."""
+    record = tmp_path_factory.mktemp("lock") / "HOLDOUT_OPENED.json"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "HOLDOUT_RECORD", record)
+        yield
 
 
 @pytest.fixture(scope="module")

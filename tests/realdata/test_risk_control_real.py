@@ -11,6 +11,7 @@ return.
 import os
 import resource
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import polars as pl
@@ -18,13 +19,22 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from cvml.config import load_config
-from cvml.data import panel
+from cvml.data import calendar, panel
 from cvml.evaluate import risk_control
 from cvml.portfolio import sorts
 
 CONFIG = load_config()
 PERIOD = CONFIG.periods.development
 pytestmark = pytest.mark.skipif(not os.environ.get("CVML_ROOT"), reason="CVML_ROOT is not set")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def closed_holdout(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Closed whatever the repository holds, from before the panel is built."""
+    record = tmp_path_factory.mktemp("lock") / "HOLDOUT_OPENED.json"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calendar, "HOLDOUT_RECORD", record)
+        yield
 
 
 @pytest.fixture(scope="module")
