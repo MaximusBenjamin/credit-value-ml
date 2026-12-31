@@ -9,8 +9,8 @@ Everything else runs on invented data.
 
 ## Numbers in test names
 
-A number such as `C07` in `test_C07_gap_is_not_bridged` is the entry in the study's list of checks
-that the test covers. This is what each one checks.
+A number such as `C07` in `test_C07_gap_is_not_bridged` is the number of a check. The tables below
+say what each one checks.
 
 ### The data
 
@@ -71,7 +71,7 @@ that the test covers. This is what each one checks.
 | C26 | next month's return, used as a signal, earns from the right side |
 | C27 | shuffled signals earn nothing |
 | C28 | a neutral signal has mean zero in every risk group |
-| C29 | turnover, costs, weights and returns, worked by hand |
+| C29 | turnover, costs, weights and returns of a small worked example |
 | C30 | a portfolio that only drifts does not trade |
 | C31 | net return is gross return less cost |
 | C32 | ties, too few bonds and infinite signals are handled as stated |
@@ -95,7 +95,7 @@ that the test covers. This is what each one checks.
 | C80 | the parts of the Sharpe ratio add up to the primary number |
 | C81 | a default loss is in its own part and counts against the model |
 | C82 | the verdict follows the rule for every combination of the six conditions |
-| C83 | the market and carry factors, worked by hand |
+| C83 | the market and carry factors of a small worked example |
 | C105 | months with too few bonds stop the run or leave a row without numbers |
 | C114 | the replaced shares and fit averages of `checks.csv` follow from the committed tables |
 

@@ -35,7 +35,7 @@ them.
 - A test also scans `src/` and `scripts/` for names that lead to the raw files. The scan stops
   accidents, not intent. It does not see a name built from pieces, a module under a second name
   (`d = daily; d._read_days`), a file reader it does not list, or code outside those two folders.
-  Whoever reviews a change checks that it opens no data file outside the data modules.
+  A change must therefore open no data file outside the data modules.
 - The lock itself opens for whoever writes `results/HOLDOUT_OPENED.json`.
 
 ## Checks

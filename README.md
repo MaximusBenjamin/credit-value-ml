@@ -18,15 +18,15 @@ training window and predicting spread quintiles, never change that verdict.
 - **Data.** US corporate bonds by month, August 2002 to November 2025, with the equity and account
   signals of their issuers. Investment grade (IG) and high yield (HY) are studied separately.
 - **Fair spread.** A model explains each bond's spread from its terms, its risk and its issuer. No
-  price, yield, spread or duration is an input. How much the bond's price moved is: two inputs
-  measure its volatility in the same month, and one over the 12 months before. A bond that pays more
-  than the model says is cheap.
+  price, yield, spread or duration is an input, nor anything calculated from their level. How much
+  the bond's price *moved* is one: two inputs measure its volatility within the month, and one over
+  the 12 months before. A bond that pays more than the model says is cheap.
 - **Models.** Ridge regression with splines is the linear opponent; gradient-boosted trees
   (XGBoost) are the main flexible model. A small neural net and a classic least-squares fit are
   shown beside them.
-- **Same information.** The model that scores a bond is fitted on other issuers, over the last 12
-  months. Ridge, XGBoost and the net are tuned alike, every half year, from earlier months and never
-  from a return.
+- **Same information.** The model that scores a bond is fitted on other issuers, over 12 months, the
+  month it scores included. Ridge, XGBoost and the net are tuned alike, every half year, from
+  earlier months and never from a return.
 - **Portfolio.** Every month, long the cheapest fifth and short the dearest, weighted by market
   value and neutral to duration-times-spread. Returns are over duration-matched Treasuries, less
   half the measured bid-ask spread on each trade. The cost of borrowing bonds to sell them short is
@@ -66,10 +66,10 @@ By a rule fixed before any result, the verdict is **"No detectable edge"** in bo
 2008 to 2018 the XGBoost and the ridge portfolio both lose money after costs. In investment grade
 their Sharpe ratios after costs cannot be told apart. In high yield that of XGBoost is higher: the
 gap is +0.58 (95% interval +0.14 to +1.03) in those years and +0.43 (+0.05 to +0.81) in the
-holdout, 2019 to 2025. There its p-value, corrected for the two universes, is 0.062. That gap is
+holdout, 2019 to 2025. The p-values, corrected for the two universes, are 0.031 and 0.062. That gap is
 fragile. From 2008 to 2018 it owes much to two months of the financial crisis, and it shrinks when
-risk is controlled in another way or without account data. None of these three drops was itself
-tested.
+risk is controlled in another way, without account data, or among bonds of non-financial firms
+alone. None of these four drops was itself tested.
 
 The whole study, with its limits, is in [the paper](docs/PAPER.md).
 <!-- numbers:end -->

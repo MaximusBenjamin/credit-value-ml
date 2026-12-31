@@ -2,7 +2,8 @@ Written before the holdout was opened; [the paper](PAPER.md) is the final text.
 
 # What the development results support
 
-This covers return months 2008-01 to 2018-12. The holdout (2019 to 2025) is still closed.
+This covers return months 2008-01 to 2018-12. The holdout (2019 to 2025) was still closed when this
+was written.
 
 **In both investment grade (IG) and high yield (HY), the verdict will be "No detectable edge",
 whatever the holdout shows.** The rule was fixed before any result. It asks, among other things,

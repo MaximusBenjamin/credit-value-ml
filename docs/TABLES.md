@@ -147,7 +147,7 @@ it is there and its `settings_hash` fits, the lock on the holdout is open.
 |---|---|
 | `commit` | the commit whose code and settings the holdout was opened for |
 | `opened_at` | the time, with its offset from UTC |
-| `approved_by` | who said yes |
+| `approved_by` | name of the author, who approved the opening |
 | `settings_hash` | SHA-256 of `config/study.toml` |
 
 ### `results/holdout/`
@@ -215,9 +215,9 @@ One row for each portfolio. All returns, volatilities and Sharpe ratios are **pe
 | `volatility` | of the net return |
 | `sharpe`, `sharpe_adjusted`, `sharpe_ci_low`, `sharpe_ci_high` | net Sharpe ratio; adjusted for autocorrelation; interval of `sharpe` |
 | `newey_west_t` | t-statistic of the mean net return, for comparison with the literature |
-| `turnover` | mean one-way turnover **per month**, as a share of one leg |
+| `turnover` | mean one-way turnover **per month**, both legs together, each of size 1: replacing everything gives 2, so half of it is the share that is replaced |
 | `break_even_cost` | multiple of the measured costs at which the mean net return is 0 |
-| `leverage_for_target_volatility` | size at which the portfolio has 5% volatility a year |
+| `leverage_for_target_volatility` | size of each leg, for a capital of 1, at which the portfolio has 5% volatility a year |
 | `long_minus_universe`, `short_minus_universe` | mean return of a leg less that of all eligible bonds, before costs |
 | `not_bought`, `without_return` | bond-months ranked but without a market value; held but without a return |
 | `carry`, `spread_change`, `default_missing`, `unexplained`, `costs` | parts of `sharpe`, see above |
@@ -269,7 +269,7 @@ The monthly returns behind `main.csv`, all decimals **per month**.
 | `universe`, `bonds`, `model` | the portfolio |
 | `month` | return month, `YYYY-MM` |
 | `long`, `short`, `gross` | return of the two legs, and long minus short, before costs |
-| `cost`, `turnover` | trading cost and one-way turnover of the month |
+| `cost`, `turnover` | trading cost and one-way turnover of the month, both legs together, replacing everything gives 2 |
 | `ret` | `gross` less `cost` |
 | `ret_bgn` | the same with the return from a price of the next month |
 
@@ -443,7 +443,7 @@ reading. Four tables, told apart by `table`; a column that the table does not us
 | `universe` | all | `ig` or `hy` |
 | `arm` | `arms`, `gaps`, `pairs` | the model |
 | `n_months` | `arms`, `gaps` | months |
-| `sharpe`, `turnover` | `arms` | yearly net Sharpe ratio; mean monthly turnover |
+| `sharpe`, `turnover` | `arms` | yearly net Sharpe ratio; mean monthly turnover, both legs together, replacing everything gives 2 |
 | `carry`, `spread_change`, `default_missing`, `unexplained`, `costs` | `arms` | parts of `sharpe` |
 | `against`, `difference`, `standard_error`, `ci_low`, `ci_high`, `smallest_detectable_edge` | `gaps` | `arm` minus `against` in yearly Sharpe ratio |
 | `p_value` | `gaps` | only for the one gap that is tested, `m1-class` against `m1` |

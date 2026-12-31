@@ -6,7 +6,7 @@ Maximus Bakker
 
 ## Abstract
 
-By a rule fixed before any result, this study does not show that it can: in investment grade (IG) and in high yield (HY), the verdict is "No detectable edge". The rule also asks for a profit, and from 2008 to 2018 the portfolios of the flexible model, XGBoost, and of the linear one, ridge, both lose money after trading costs. The study explains credit spreads with public data, buys the cheapest fifth of the bonds, sells the dearest fifth short, and compares yearly Sharpe ratios (return divided by volatility) after costs. In these years the gap of XGBoost over ridge is -0.03 in IG. In HY it is +0.58 (95% interval +0.14 to +1.03), significant but fragile. Two crisis months bring most of the difference in return, the gap is far smaller under two other controls of risk, a comparison without a test, and without account data its interval includes zero. The simplest model, least squares within the month, is not beaten after costs. In the holdout, the years 2019 to 2025 that were kept apart until the end, the HY gap is +0.43 (+0.05 to +0.81), so it showed up again, still without an edge by the rule. Its p-value there, corrected for the two universes, is 0.062.
+By a rule fixed before any result, this study does not show that it can: in investment grade (IG) and in high yield (HY), the verdict is "No detectable edge". The rule also asks for a profit, and from 2008 to 2018 the portfolios of the flexible model, XGBoost, and of the linear one, ridge, both lose money after trading costs. The study explains credit spreads with public data, buys the cheapest fifth of the bonds, sells the dearest fifth short, and compares yearly Sharpe ratios (return divided by volatility) after costs. In these years the gap of XGBoost over ridge is -0.03 in IG. In HY it is +0.58 (95% interval +0.14 to +1.03), significant but fragile. Two crisis months bring most of the difference in return, the gap is far smaller under two other controls of risk, a comparison without a test, and without account data its interval includes zero. Among bonds of non-financial firms alone it is +0.03. In those years the simplest model, least squares within the month, is not beaten after costs. In the holdout, the years 2019 to 2025 that were kept apart until the end, the HY gap is +0.43 (+0.05 to +0.81), so it showed up again, still without an edge by the rule. Its p-value there, corrected for the two universes, is 0.062.
 
 ## 1 Introduction
 
@@ -22,10 +22,10 @@ The flexible model is XGBoost, a method that adds up many small decision trees. 
 
 - *Both portfolios lose money after costs.* From 2008 to 2018 the XGBoost portfolio returns -3.1% a year in IG and -1.2% in HY.
 - *In IG, costs erase the gain of XGBoost.* Its Sharpe ratio (return divided by volatility) in these years is clearly higher than that of ridge before costs and no higher after them.
-- *In HY, the gap over ridge is significant and fragile.* It depends on two months of the crisis, on how risk is controlled, and on the data from company accounts. The gap is smaller in each of these three checks, but none of the drops was itself tested.
+- *In HY, the gap over ridge is significant and fragile.* It depends on two months of the crisis, on how risk is controlled, on the data from company accounts, and on having financial and other firms in one portfolio. The gap is smaller in each of these four checks, but none of the drops was itself tested.
 - *The simplest model is not beaten in these years.* A least squares fit within each month has a higher Sharpe ratio after costs than XGBoost in both universes, though neither difference is significant. It is fitted on the very bonds it scores, which the other models are not.
 
-In the holdout the HY gap showed up again, still without an edge by the rule.
+In the holdout the HY gap showed up again, still without an edge by the rule. The gain in IG before costs did not.
 
 **The closest work.** That value works in credit is not new. Correia, Richardson and Tuna (2012) find that spreads take in information about default with a delay, which points to a role for value investing. Houweling and van Zundert (2017) and Israel, Palhares and Richardson (2018) study value factors, which are portfolios that favour cheap bonds, and other characteristics of corporate bonds, and Bartram, Grinblatt and Nozawa (2025) show that a bond's book-to-market ratio predicts its return.
 
@@ -43,7 +43,7 @@ The paper goes on with the data (Section 2) and the method (Section 3). Section 
 
 ## 2 Data
 
-**Bonds.** All bond data come from Open Source Bond Asset Pricing, the project behind Dickerson, Robotti and Rossetti (2026). It cleans the public record of US corporate bond trades and gives one row for each bond and month, from August 2002 to November 2025: returns, spreads, a rating flag, terms and dealer prices. A second file has one row for each bond and trading day. That paper is also a warning. It shows that errors in transaction prices can enter both a signal and the return the signal is judged on, which is why the rule below has its sixth condition. It also shows that some studies filter returns with knowledge of the future. Once both are corrected, most published factors earn nothing significant beyond the bond market. Value factors based on the credit spread are among the few that do, with about half their premium.
+**Bonds.** All bond data come from Open Source Bond Asset Pricing, the project behind Dickerson, Robotti and Rossetti (2026). It cleans TRACE, the public record of US corporate bond trades, and gives one row for each bond and month, from August 2002 to November 2025: returns, spreads, a rating flag, terms and dealer prices. A second file has one row for each bond and trading day. That paper is also a warning. It shows that errors in transaction prices can enter both a signal and the return the signal is judged on, which is why the rule below has its sixth condition. It also shows that some studies filter returns with knowledge of the future. Once both are corrected, most published factors earn nothing significant beyond the bond market. Value factors based on the credit spread are among the few that do, with about half their premium.
 
 **Issuers.** The equity and account signals of the companies come from Open Source Asset Pricing (Chen and Zimmermann, 2022), which reproduces published predictors of stock returns. They are joined to the bonds through the stock identifier in the bond file.
 
@@ -53,7 +53,7 @@ Both sources are free to download under CC BY 4.0. [DATA.md](DATA.md) lists the 
 
 **Periods.** The months to the end of 2007 warm up the models. The 132 return months from January 2008 to December 2018 are the *development period*, on which the rule is judged. The 83 months from January 2019 to November 2025 are the *holdout*: the code refused to read their returns until a record file opened them, once.
 
-*Table 1. The sample, 2008 to 2018. A bond-month is one bond in one month. The first row counts the bond-months that all four models score.*
+*Table 1. The sample, 2008 to 2018. A bond-month is one bond in one month. The first row counts the bond-months that all four models score. The half-spreads are those of all bonds in the file.*
 
 | | IG | HY |
 |---|---|---|
@@ -79,7 +79,7 @@ the log spread minus its average over the universe in that month. So a model lea
 
 **Inputs.** The models see the bond's terms (maturity, age, size, whether it can be called, whether it was privately placed, rating flags, industry), three measures of how much its price moved, seven signals from the issuer's stock and nine from its accounts. The [appendix](#inputs) lists them. Stock and account signals are those of the month before.
 
-**What is banned.** Nothing that contains the bond's own price, yield or spread is an input, since the model could then read off the answer. Duration, the sensitivity of the price to the yield, is banned as well. It is calculated from the bond's own yield, so together with maturity it gives the spread away, and trees could use that better than a line.
+**What is banned.** No price, yield or spread of the bond is an input, nor anything calculated from their level, since the model could then read off the answer. How much the price *moved* is an input. Duration, the sensitivity of the price to the yield, is not. It is calculated from the bond's own yield, so together with maturity it gives the spread away, and trees could use that better than a line.
 
 **A possible leak that stays.** Two of the three measures of price movement come from daily returns within the same month as the spread. They say how much the price moved and not in which direction, and the publisher leaves out the last trading day. But a price that is wrong or stale can make a bond look volatile and cheap at once, and the return may then start from that same price. This would flatter a model that uses volatility well. The sixth condition of the rule, with returns that start a month later, is the test of it.
 
@@ -98,9 +98,9 @@ L0 is close to what the literature does. M2 shows whether a result is special to
 
 L1, M1 and M2 get the same columns, but not in the same form. Trees read the values as they are. Ridge and the net read ranks within the month, because one extreme value can bend a line and hardly touches a tree. So the gap between M1 and L1 mixes flexibility with the form of the inputs.
 
-**No model sees the issuer it scores.** Bonds of one company have similar spreads. A flexible model could remember the company instead of learning what its bonds should pay. So the issuers are split at random into five groups, and each group is scored by a model trained on the other four. This is done for five different splits, and the predictions are averaged. Training uses the last 12 months, and a month counts half as much as one three months later.
+**No model sees the issuer it scores.** Bonds of one company have similar spreads. A flexible model could remember the company instead of learning what its bonds should pay. So the issuers are split at random into five groups, and each group is scored by a model trained on the other four. This is done for five different splits, and the predictions are averaged. Training uses 12 months, the month of the scored bonds included, and a month counts half as much as one three months later.
 
-**Tuning.** Every model has settings, such as the depth of the trees. L1, M1 and M2 are tuned alike: every January and July, a hundred settings are tried with the search of Akiba, Sano, Yanase, Ohta and Koyama (2019), on earlier months only. The best one is the one that predicts the spreads of unseen issuers best. No return is ever used to choose a model.
+**Tuning.** Every model has settings, such as the depth of the trees. L1, M1 and M2 are tuned alike: every January and July, a hundred settings are tried with the search of Akiba, Sano, Yanase, Ohta and Koyama (2019), on earlier months only. The best one is the one that predicts the spreads of unseen issuers best, on one of the five splits. Each model is judged by the loss it is fitted with: squared errors for ridge and XGBoost, and for the net a loss that gives large errors less weight. Ridge has one setting to choose, XGBoost seven. No return is ever used to choose a model.
 
 ### 3.3 The portfolio
 
@@ -108,9 +108,9 @@ At the end of every month each portfolio buys the cheapest fifth of the bonds an
 
 **Risk control.** Cheap bonds are often just risky bonds. Ben Dor and others (2007) find that the volatility of a bond's return over Treasuries is proportional to its duration times its spread, or *DTS*. Before the sort, the signal is therefore compared only among bonds of similar DTS: the average of its DTS fifth is taken off.
 
-**Returns.** Every return is over a Treasury with the same duration, so a general move of interest rates adds nothing. A bond that defaults after it was bought stays in the results with its loss. A held bond that cannot be ranked for a while is kept for up to three months and then sold, so its loss counts as well.
+**Returns.** Every return is over a Treasury with the same duration, so a general move of interest rates adds nothing. A bond that defaults after it was bought stays in the results with its loss. A held bond that still has a row in the data but cannot be ranked is kept for up to three months and then sold, so its loss counts as well. A held bond without a row is sold in that month, though often it only did not trade.
 
-**Costs.** Every trade pays the bond's half-spread, measured from dealer prices of that month. A bond without a usable one gets the median of similar bonds. Returns are shown before costs, after costs and at twice the costs.
+**Costs.** Every trade pays the bond's half-spread, measured from dealer prices of that month. A bond without a usable one gets the median of similar bonds, and a bond that is sold because it has no row pays the last one it had. Returns are shown before costs, after costs and at twice the costs.
 
 ### 3.4 The one number
 
@@ -128,7 +128,7 @@ which carries the uncertainty of the average and of the volatility. With $u_t$ t
 
 $$\Lambda_j = \sqrt{\tfrac{2}{T}}\,\sum_{t=1}^{T} u_t \cos\left(\pi j\,\tfrac{t - 1/2}{T}\right), \qquad \mathrm{se}^2 = \frac{1}{T}\cdot\frac{1}{\nu}\sum_{j=1}^{\nu}\Lambda_j^2, \qquad \nu = \lfloor 0.4\,T^{2/3} \rfloor .$$
 
-The gap divided by this error is compared with a Student-t distribution with $\nu$ degrees of freedom. That gives $\nu = 10$ for the development period and $\nu = 7$ for the holdout. The usual choice, Newey and West (1987) with its usual settings, finds too many false results in samples this short (Lazarus, Lewis, Stock and Watson, 2018), so it decides nothing here. A *p-value* is the chance of a gap at least this far from zero if there were no true gap, and a *95% interval* holds the true gaps that fit the data. *Significant* means a p-value of at most 5%. Testing two universes gives two chances of a lucky hit, so the p-values are corrected with the method of Holm (1979).
+The gap divided by $\sqrt{12}\,\mathrm{se}$, which is the same error per year, is compared with a Student-t distribution with $\nu$ degrees of freedom. That gives $\nu = 10$ for the development period and $\nu = 7$ for the holdout. The usual choice, Newey and West (1987) with its usual settings, finds too many false results in samples this short (Lazarus, Lewis, Stock and Watson, 2018), so it decides nothing here. A *p-value* is the chance of a gap at least this far from zero if there were no true gap, and a *95% interval* holds the true gaps that fit the data. *Significant* means a p-value of at most 5%. Testing two universes gives two chances of a lucky hit, so the p-values are corrected with the method of Holm (1979).
 
 ### 3.5 The rule
 
@@ -143,7 +143,7 @@ The gap divided by this error is compared with a Student-t distribution with $\n
 
 If the first, second, fifth and sixth hold and the third or fourth fails, the verdict is *ML earns more, but as carry or market risk*. Anything else is *No detectable edge*. If one of the checks that must never fail does fail, the study is invalid and no performance number is published. Conditions two to six ask only for a sign. They can make the claim harder and never easier.
 
-**When this was fixed.** The six conditions, the test, the periods and the settings were in the repository on 23 December 2026. The first table with a return of a model was made on 25 December. Some choices came later and are marked as later: a set of checks picked after the result was seen, a stricter condition for the word "regime", and what happens when a series lacks a month. [PROTOCOL.md](PROTOCOL.md) lists the rules with their dates, and says what those dates can and cannot prove.
+**When this was fixed.** The six conditions, the test, the periods and the settings were written on 23 December 2026 and were in the repository before the first table with a return of a model was made, on 25 December. Some choices came later and are marked as later: a set of checks picked after the result was seen, a stricter condition for the word "regime", and what happens when a series lacks a month. [PROTOCOL.md](PROTOCOL.md) lists the rules with their dates, and says what those dates can and cannot prove.
 
 ## 4 Results
 
@@ -167,7 +167,7 @@ That reason is about 2008 to 2018, the years on which condition two is judged. T
 
 **The HY gap is smaller than the gap this sample finds reliably.** It is 0.58, and the sample finds a true gap of 0.67 about 80% of the time. For a true gap of the measured size, the chance to pass the test was lower than that. When a test passes against such odds, the measured gap tends to be larger than the true one, because the lucky samples are the ones that pass. This is a reason to trust the size of the gap less. It does not make the gap zero.
 
-*Table 3. The verdict and the primary number. The gap is the yearly Sharpe ratio of XGBoost minus that of ridge, after costs. The smallest reliable gap is the one a sample like this finds about 80% of the time; "none" means that the sample cannot promise that for any size.*
+*Table 3. The verdict and the primary number. The gap is the yearly Sharpe ratio of XGBoost minus that of ridge, after costs. The smallest reliable gap is the one a sample like this finds about 80% of the time, at half the usual level, which the correction asks of the smaller of the two p-values; "none" means that the sample cannot promise that for any size.*
 
 | | IG | HY |
 |---|---|---|
@@ -196,7 +196,7 @@ That reason is about 2008 to 2018, the years on which condition two is judged. T
 
 ### 4.2 The holdout
 
-Table 5 repeats the comparison on the 83 months from 2019 to 2025. The first row is the one the fifth condition reads. The other rows are repeats that decide nothing. With so few months the test is weak. In a simulation with the spread of the earlier returns, a true HY gap as large as the one measured from 2008 to 2018 gives an interval above zero only about half the time; the table is in [PROTOCOL.md](PROTOCOL.md).
+Table 5 repeats the comparison on the 83 months from 2019 to 2025. The first row is the one the fifth condition reads. The other rows are repeats that decide nothing. With so few months the test is weak. In a simulation that is not part of this repository, with the spread of the earlier returns, a true HY gap as large as the one measured from 2008 to 2018 gives an interval above zero only about half the time; the table is in [PROTOCOL.md](PROTOCOL.md).
 
 *Table 5. The gap in the holdout, 2019 to 2025: yearly Sharpe ratio of the first model minus that of the second, after costs, with the 95% interval in brackets. "Too few bonds" means that some months had fewer than 50 bonds to rank; such a row has no numbers. The brackets then give the number of months that do have a portfolio. The intervals and p-values are not corrected for the number of rows.*
 
@@ -218,28 +218,30 @@ Table 5 repeats the comparison on the 83 months from 2019 to 2025. The first row
 
 The Sharpe ratio of the XGBoost portfolio in these years is -0.53 (-1.24 to +0.18) in IG and 0.14 (-0.59 to +0.87) in HY, so neither can be told from zero. That of the ridge portfolio is -0.68 and -0.29.
 
-**Added after these tables had been read.** Nothing in this paragraph was planned, and it decides nothing. Corrected for the two universes, the p-value of the HY gap is 0.062, above 5%. The HY portfolio of XGBoost returned +0.3% a year after costs, which cannot be told from zero. That is +1.1% a year more than ridge, not at equal risk (p-value 0.045, not corrected). Without May 2020 and September 2025, the two months in which XGBoost was furthest ahead, the HY gap is +0.26, not tested. With equal weights it is -0.23 (-0.92 to +0.46), so below zero, with a wide interval. In IG both portfolios lose about the same, -0.9% and -0.9% a year, and the gap is above zero because the returns of XGBoost vary more (volatility 1.8% against 1.3%). Costs alone add +0.64 to the IG gap, so apart from them it is below zero, while from 2008 to 2018 it was above. In HY costs change the gap by -0.30, after +0.15 from 2008 to 2018. On the IG bonds that cannot be called the gap is -0.52 (-1.03 to -0.01), against XGBoost; it is one row of many. XGBoost ended ahead of L0 in HY (0.14 against -0.23) and behind it in IG (-0.53 against -0.15), but no test of that was planned.
+**Added after these tables had been read.** Nothing in this paragraph was planned, and it decides nothing. Corrected for the two universes, the p-value of the HY gap is 0.062, above 5%. The HY portfolio of XGBoost returned +0.3% a year after costs, which cannot be told from zero. That is +1.1% a year more than ridge, not at equal risk (p-value 0.045, not corrected). Without May 2020 and September 2025, the two months in which XGBoost was furthest ahead, the HY gap is +0.26, not tested. With equal weights it is -0.23 (-0.92 to +0.46), so below zero, with a wide interval. In IG both portfolios lose about the same, -0.9% and -0.9% a year, and the gap is above zero because the returns of XGBoost vary more (volatility 1.8% against 1.3%). Costs alone add +0.64 to the IG gap, so apart from them it is below zero, while from 2008 to 2018 it was above. Before costs, the gap to ridge in IG is -0.56 (p-value 0.052, not corrected). In HY costs change the gap by -0.30, after +0.15 from 2008 to 2018. On the IG bonds that cannot be called the gap is -0.52 (-1.03 to -0.01), against XGBoost; it is one row of many. XGBoost ended ahead of L0 in HY (0.14 against -0.23, p-value 0.307) and behind it in IG (-0.53 against -0.15, p-value 0.044), and neither p-value is corrected.
 
 ### 4.3 Every model
 
 The rest of Section 4 is about 2008 to 2018, unless it names other years. The main differences in the holdout stand at the end of Section 4.2.
 
-*Table 6. All four models on the same bonds, 2008 to 2018. Returns are per year, over Treasuries. Turnover is the share of the portfolio that is replaced in a month. Break-even is how many times the measured costs a portfolio could pay before it earns nothing.*
+*Table 6. All four models on the same bonds, 2008 to 2018. Returns are per year, over Treasuries. Replaced is the share of the portfolio that is replaced in a month, the average of the side that is bought and the side that is sold short. Break-even is how many times the measured costs a portfolio could pay before it earns nothing.*
 
-| | Before costs | After costs | At double costs | Sharpe ratio after costs (95% interval) | Turnover | Break-even |
+| | Before costs | After costs | At double costs | Sharpe ratio after costs (95% interval) | Replaced a month | Break-even |
 |---|---|---|---|---|---|---|
-| IG, L0 | +2.3% | -3.0% | -8.3% | -0.67 (-1.15 to -0.19) | 55% | 0.43 |
-| IG, L1 ridge | +2.8% | -3.3% | -9.3% | -0.95 (-1.41 to -0.49) | 66% | 0.46 |
-| IG, M1 XGBoost | +3.4% | -3.1% | -9.5% | -0.97 (-1.57 to -0.38) | 71% | 0.52 |
-| IG, M2 net | +2.8% | -3.6% | -10.0% | -1.13 (-1.58 to -0.69) | 71% | 0.43 |
-| HY, L0 | +5.3% | -0.5% | -6.3% | -0.08 (-0.96 to +0.81) | 60% | 0.91 |
-| HY, L1 ridge | +2.7% | -3.7% | -10.1% | -0.80 (-1.36 to -0.23) | 72% | 0.43 |
-| HY, M1 XGBoost | +5.6% | -1.2% | -7.9% | -0.21 (-0.94 to +0.51) | 71% | 0.83 |
-| HY, M2 net | +4.0% | -2.9% | -9.7% | -0.74 (-1.53 to +0.05) | 75% | 0.58 |
+| IG, L0 | +2.3% | -3.0% | -8.3% | -0.67 (-1.15 to -0.19) | 27% | 0.43 |
+| IG, L1 ridge | +2.8% | -3.3% | -9.3% | -0.95 (-1.41 to -0.49) | 33% | 0.46 |
+| IG, M1 XGBoost | +3.4% | -3.1% | -9.5% | -0.97 (-1.57 to -0.38) | 36% | 0.52 |
+| IG, M2 net | +2.8% | -3.6% | -10.0% | -1.13 (-1.58 to -0.69) | 35% | 0.43 |
+| HY, L0 | +5.3% | -0.5% | -6.3% | -0.08 (-0.96 to +0.81) | 30% | 0.91 |
+| HY, L1 ridge | +2.7% | -3.7% | -10.1% | -0.80 (-1.36 to -0.23) | 36% | 0.43 |
+| HY, M1 XGBoost | +5.6% | -1.2% | -7.9% | -0.21 (-0.94 to +0.51) | 36% | 0.83 |
+| HY, M2 net | +4.0% | -2.9% | -9.7% | -0.74 (-1.53 to +0.05) | 38% | 0.58 |
 
-From 2008 to 2018 every portfolio earns something before costs and loses money after them. On average 55% to 75% of each portfolio is replaced in a month, and at these costs that is too much.
+From 2008 to 2018 every portfolio earns something before costs and loses money after them. On average 27% to 38% of each portfolio is replaced in a month, and at these costs that is too much.
 
 A Sharpe ratio below zero ranks badly, because more risk then makes it look better. In IG, XGBoost loses less money than ridge and still has the lower ratio. In HY the ratio and the return rank the two alike.
+
+**XGBoost does explain spreads better.** On issuers it has not seen, it explains 65% of the differences in log spread within a month in IG, against 59% for ridge, and 62% against 54% in HY. These are averages over the months of 2008 to 2018. They were added after all results were known and are not tested. The better fit did not become a profit after costs.
 
 *Table 7. Other pairs of models, 2008 to 2018: gap in yearly Sharpe ratio, with a p-value for each. The rows before costs and those with L0 were chosen after the result was seen. No p-value here is corrected for the number of pairs, so they describe and decide nothing in the rule.*
 
@@ -262,7 +264,7 @@ The last row compares XGBoost with a value signal of the data publisher (`val_ip
 
 ### 4.4 Costs decide the result
 
-In IG, from 2008 to 2018, XGBoost has a clearly higher Sharpe ratio before costs: the gap is +0.18 (p-value 0.002, not corrected). After costs nothing is left of it. XGBoost trades more, 71% of the portfolio a month against 66% for ridge, and pays more for it.
+In IG, from 2008 to 2018, XGBoost has a clearly higher Sharpe ratio before costs: the gap is +0.18 (p-value 0.002, not corrected). After costs nothing is left of it. XGBoost trades more, 36% of the portfolio a month against 33% for ridge, and pays more for it.
 
 HY is less intuitive: the gap in Sharpe ratio *grows* once costs are taken off, from +0.31 to +0.58, although XGBoost pays more in costs than ridge. The difference in yearly return does shrink, from +2.8% to +2.5%. The reason is risk. XGBoost pays less for each unit of volatility, and its volatility falls more once costs are taken off, mostly because its costs are high in the months in which it earns much. The difference in return is itself not significant (p-value 0.154). It is the Sharpe ratio that differs significantly, not the return.
 
@@ -340,7 +342,9 @@ In HY the gap survives a later start and stays when bonds that just changed clas
 | Duration, and spread within it | -2.74 | -2.27 | -0.86 | -0.78 |
 | Duration alone | -0.46 | -0.43 | -0.46 | -0.22 |
 
-**Account data.** When the models get no data from company accounts, the HY gap is +0.23 (-0.08 to +0.53), less than half as large, and its interval includes zero.
+**Account data.** When the models get no data from company accounts, the HY gap is +0.23 (-0.08 to +0.53), less than half as large, and its interval includes zero. Both models kept the settings that were chosen with the account data.
+
+**Financial and other firms.** Built from the bonds of non-financial firms alone, 152,084 of the 184,933 HY bond-months, the portfolios have a gap of +0.03 (-0.48 to +0.54): close to zero, with a wide interval. Among financial firms alone it is +0.22 (+0.08 to +0.35). Both are well below the +0.58 of all bonds together. The drop was not tested, and this study does not show where it comes from. In the holdout the gap among non-financial firms is +0.33 (-0.08 to +0.74).
 
 ### 5.3 Bonds that vanish
 
@@ -402,9 +406,9 @@ Turnover and costs are too high in this table. A held bond is sold when it has n
 | HY, 2008-09, ridge | +5.2% | +4.1% | +2.3% | -1.7% | -15.6% | -5.7% |
 | HY, 2008-09, XGBoost | +6.2% | +7.4% | +6.6% | -0.9% | -16.9% | +2.5% |
 
-**Costs take more than carry and spread change bring in together,** in both universes. In IG the spread change of XGBoost is positive with a 95% interval from +0.4% to +5.7% a year. In HY the interval, -1.7% to +5.9%, includes zero.
+**Costs take more than carry and spread change bring in together,** for both models and in both universes. In IG the spread change of XGBoost is positive with a 95% interval from +0.4% to +5.7% a year. In HY the interval, -1.7% to +5.9%, includes zero.
 
-**In HY the unexplained part is larger than the whole loss.** For XGBoost it is -1.4% a year (95% interval -2.3% to -0.6%), against a total of -1.2%. So the split cannot say what the HY portfolio lost its money on. In 2008 and 2009 the unexplained part was -0.9% (-1.6% to -0.1%).
+**For XGBoost in HY the unexplained part is larger than the whole loss.** It is -1.4% a year (95% interval -2.3% to -0.6%), against a total of -1.2%. So the split cannot say what the HY portfolio lost its money on. In 2008 and 2009 the unexplained part was -0.9% (-1.6% to -0.1%).
 
 ![Parts of the yearly return of the four portfolios, by period, one panel for each universe](../results/figures/parts_by_period.svg)
 
@@ -414,7 +418,7 @@ Turnover and costs are too high in this table. A held bond is sold when it has n
 
 A control is better if it leaves less risk behind, not if it earns more.
 
-*Table 15. What the XGBoost portfolio still carries under each control, 2008 to 2018. DTS and duration are the average distance between the bonds it buys and those it sells: DTS in years times spread, duration in years. Market beta is how strongly the portfolio moves with the credit market. Zero means no risk of that kind is left.*
+*Table 15. What the XGBoost portfolio still carries under each control, 2008 to 2018. DTS and duration are the distance between the bonds it buys and those it sells, as an average over the months of its size, whichever side is longer: DTS in years times spread, duration in years. Market beta is how strongly the portfolio moves with the credit market. Zero means no risk of that kind is left.*
 
 | Bonds compared at similar | IG, DTS | IG, duration | IG, market beta | HY, DTS | HY, duration | HY, market beta |
 |---|---|---|---|---|---|---|
@@ -422,15 +426,17 @@ A control is better if it leaves less risk behind, not if it earns more.
 | Duration, and spread within it | 0.017 | 0.4 | -0.05 | 0.044 | 0.3 | +0.01 |
 | Duration alone | 0.090 | 0.5 | +0.91 | 0.189 | 0.3 | +0.64 |
 
+With DTS as the control, the bonds XGBoost buys have a duration 3.4 years shorter than those it sells in IG, and 2.0 years shorter in HY.
+
 A second measurement forecasts how much the returns of a group of bonds will swing in the next year. The typical error, in monthly volatility, is 2.3% with DTS and 1.8% with duration and spread as two separate numbers in IG, and 3.6% against 3.0% in HY.
 
 **It is not shown that DTS is better.** Two separate numbers forecast volatility better in ten of the eleven years, in both universes. They also leave far less duration behind, and no more exposure to the market. DTS leaves less DTS, as it must. The main result keeps DTS all the same, because that was fixed in advance. Section 5.2 shows what the choice does to the gap.
 
 ### 6.4 What do bonds with missing accounts do?
 
-Many bonds lack at least one account signal. The easy way out is to drop them. That would leave 237,449 of 610,808 bond-months in IG and 80,908 of 184,933 in HY. Banks, insurers and other financial firms would be hit harder than the rest: in IG, 28,692 of 242,263 would remain. The main result keeps every bond, and each model deals with the holes in its own way.
+Many bonds lack at least one input, often an account signal. The easy way out is to drop them. That would leave 237,449 of 610,808 bond-months in IG and 80,908 of 184,933 in HY. Banks, insurers and other financial firms would be hit harder than the rest: in IG, 28,692 of 242,263 would remain. The main result keeps every bond, and each model deals with the holes in its own way.
 
-*Table 16. The gap between XGBoost and ridge by how missing accounts are handled, 2008 to 2018: yearly Sharpe ratio after costs, 95% interval in brackets. "Too few bonds" means that some months had fewer than 50 bonds to rank. The brackets then give the number of months that do have a portfolio.*
+*Table 16. The gap between XGBoost and ridge by how missing accounts are handled, 2008 to 2018: yearly Sharpe ratio after costs, 95% interval in brackets. "Too few bonds" means that some months had fewer than 50 bonds to rank. The brackets then give the number of months that do have a portfolio. Models trained on other bonds or without account data keep the settings of the main result.*
 
 | Scored on | Trained on | IG | HY |
 |---|---|---|---|
@@ -439,6 +445,7 @@ Many bonds lack at least one account signal. The easy way out is to drop them. T
 | Bonds with every input | All bonds | +0.43 (+0.09 to +0.76) | +0.68 (+0.06 to +1.30) |
 | Bonds with every input | Bonds with every input | +0.13 (-0.18 to +0.44) | +0.70 (+0.19 to +1.20) |
 | Financials | All bonds | +0.08 (-0.08 to +0.24) | +0.22 (+0.08 to +0.35) |
+| All other firms | All bonds | +0.02 (-0.17 to +0.22) | +0.03 (-0.48 to +0.54) |
 | Financials with every input | Bonds with every input | -0.36 (-0.67 to -0.05) | too few bonds (19 of 132 months) |
 
 On bonds with every input, XGBoost is ahead of ridge in IG too, but the interval lies above zero only when both models learned from all bonds. So dropping bonds changes the picture, and among financials it leaves too little to judge HY at all.
@@ -482,7 +489,7 @@ XGBoost learns from the last 12 months. The variant learns from every month sinc
 
 Instead of the exact spread, a model can predict in which fifth of the market a bond's spread lies. That throws detail away but cares less about extreme spreads. The variant answers four ordered questions, whether the bond lies above each of the four borders. The signal is the bond's actual place within the range the model predicts for it.
 
-*Table 18. Variants of XGBoost and of the neural net, 2008 to 2018: gap in yearly Sharpe ratio after costs, 95% interval in brackets. Only the first row is tested, in Table 12. The others help to explain it.*
+*Table 18. Variants of XGBoost and of the neural net, 2008 to 2018: gap in yearly Sharpe ratio after costs, 95% interval in brackets. Only the first row is tested, in Table 12. The others help to explain it. The net with squared errors in the last row is not the net of the other tables, which gives large errors less weight.*
 
 | Gap | IG | HY |
 |---|---|---|
@@ -491,7 +498,7 @@ Instead of the exact spread, a model can predict in which fifth of the market a 
 | Same model with a ranked signal, minus plain | -0.48 (-0.68 to -0.27) | -0.10 (-0.48 to +0.29) |
 | Neural net, classes minus squared error | +0.06 (-0.15 to +0.28) | -0.03 (-0.72 to +0.66) |
 
-What each pattern would mean was fixed before the first table of results. The reading for IG: Not shown that classification helps. No evidence that classes help. A gain of up to 0.10 in yearly Sharpe ratio cannot be ruled out. The reading for HY: Not shown that classification helps. No evidence that classes help. A gain of up to 0.53 in yearly Sharpe ratio cannot be ruled out.
+What each pattern would mean was fixed before the first table of results. Both universes fit the pattern that was called "no evidence that classes help": it is not shown that they help, and a gain in yearly Sharpe ratio of up to 0.10 in IG and 0.53 in HY cannot be ruled out.
 
 ### 6.8 The same tests in the holdout
 
@@ -516,9 +523,9 @@ This is a second look with fewer months and the same weakness, so it does not re
 
 **The holdout** was locked, but it is not blind. The lock stops accidents, not intent: the raw files hold those years, and a record file opens them. Everybody knows roughly how credit markets did after 2019. Average returns of the publisher's own factors over the whole period were seen while the study was prepared. No holdout return of a model was.
 
-**Costs** are half the average dealer spread. That average includes small trades, and Edwards, Harris and Piwowar (2007) find that costs fall as trades get larger, so a large manager would probably pay less. In the other direction, a bond without a usable spread gets the median of similar bonds, which is clearly lower than what the same bonds cost a month earlier (a check whose table is not part of this repository). The column with double costs shows how much hangs on this. The cost of borrowing bonds to sell them short is not included, and neither is the cost of leverage. Real returns would be lower still, and what that does to the gap is unknown.
+**Costs** are half the average dealer spread. That average includes small trades, and Edwards, Harris and Piwowar (2007) find that costs fall as trades get larger, so a large manager would probably pay less. In the other direction, a bond without a usable spread gets the median of similar bonds, which is clearly lower than what the same bonds cost a month earlier (a check whose table is not part of this repository). The column with double costs shows how much hangs on this. Selling every bond that has no row in a month makes turnover and costs too high, here as in Section 6.1; by how much was not measured. The cost of borrowing bonds to sell them short is not included, and neither is the cost of leverage. Real returns would be lower still, and what that does to the gap is unknown. How much money the portfolios could hold before they move prices was not measured either.
 
-**Leverage.** At equal risk, a quiet strategy needs leverage to matter. For a volatility of 5% a year from 2008 to 2018, the XGBoost portfolio would have to be 1.6 times as large as the money behind it in IG and 0.9 times in HY.
+**Leverage.** At equal risk, a quiet strategy needs leverage to matter. For a volatility of 5% a year from 2008 to 2018, each side of the XGBoost portfolio would have to be 1.6 times as large as the money behind it in IG and 0.9 times in HY.
 
 **Bonds right after a default.** Some HY bonds count as ordinary again the month after a default, because the publisher marks them so. An investor would have known that at the time, so they stay in, but their spreads are very wide. From 2008 to 2018 there are 52 such bond-months right after a default (median spread 22%) and 225 right after a spell of trading in default (13%).
 
@@ -530,14 +537,15 @@ This is a second look with fewer months and the same weakness, so it does not re
 - The exact date of the IG or HY flag is not known. One of the repeats therefore leaves out bonds that just changed class.
 - Some issuers have no stock identifier. If such a company issued bonds under two issuer codes, nothing in the data links them, and a model may have seen the company after all.
 - The spreads of a month are observed over a few days. A fit can contain spreads from just after a return has started. The sixth condition is the test of this.
+- Which issuers share a group depends on company links in the whole file, later years included. A later link can change the draw. It tells a model nothing about a later spread or return.
 
 ## 8 Conclusion
 
-Does machine learning value corporate bonds better than a linear model? By the rule of this study it does not show an edge, in investment grade or in high yield. Both portfolios lose money after costs from 2008 to 2018. In IG, from 2008 to 2018, XGBoost has a clearly higher Sharpe ratio than ridge before costs, and trading takes the gain away. In HY, in the same years, its Sharpe ratio is higher than that of ridge, and that gap is significant, though the difference in return is not. But the gap is fragile: it owes much to two months of the financial crisis, shrinks when risk is controlled in another way, and is less than half as large without account data. None of these three drops was itself tested. In those years a plain least squares fit within the month is not beaten by either after costs. That is no like-for-like comparison, since it is fitted on the very bonds it scores.
+Does machine learning value corporate bonds better than a linear model? By the rule of this study it does not show an edge, in investment grade or in high yield. Both portfolios lose money after costs from 2008 to 2018. In IG, from 2008 to 2018, XGBoost has a clearly higher Sharpe ratio than ridge before costs, and trading takes the gain away. In HY, in the same years, its Sharpe ratio is higher than that of ridge, and that gap is significant, though the difference in return is not. But the gap is fragile: it owes much to two months of the financial crisis, shrinks when risk is controlled in another way, is less than half as large without account data, and is close to zero among bonds of non-financial firms alone. None of these four drops was itself tested. In those years a plain least squares fit within the month is not beaten by either after costs. That is no like-for-like comparison, since it is fitted on the very bonds it scores.
 
-The holdout adds one thing. The HY gap showed up again from 2019 to 2025, with an interval above zero. So XGBoost seems to rank HY bonds better than this ridge model. By the rule that is still no edge, because its portfolio did not earn money after costs in the years the rule was set for. The holdout interval is not corrected for testing two universes; the corrected p-value is 0.062, above 5%.
+The holdout adds two things. In HY the gap showed up again from 2019 to 2025, with an interval above zero. That does not settle whether XGBoost ranks HY bonds better than this ridge model: the interval is not corrected for testing two universes, the corrected p-value is 0.062, above 5%, and with equal weights the gap is -0.23, with an interval that includes zero. By the rule there is still no edge, because the XGBoost portfolio did not earn money after costs in the years the rule was set for. In IG the gain before costs did not come back: from 2019 to 2025 XGBoost was behind ridge before costs (-0.56, p-value 0.052, not corrected and looked at afterwards).
 
-The most useful lesson may be about costs. From 2008 to 2018 all four portfolios have a positive average return before costs, and none keeps it, because on average more than half of each portfolio is replaced in a month. Qiao, Shi and Zhu (2025) find much the same when machine learning forecasts returns. A next study should let the portfolio trade less, for instance by weighing the signal against the cost of acting on it, before it looks for a better model. It should also start from the simplest model: none of the other three portfolios in Table 6 has a higher Sharpe ratio after costs.
+The most useful lesson may be about costs. From 2008 to 2018 all four portfolios have a positive average return before costs, and none keeps it, because on average between a quarter and two fifths of each portfolio is replaced in a month. Qiao, Shi and Zhu (2025) find much the same when machine learning forecasts returns. A next study should let the portfolio trade less, for instance by weighing the signal against the cost of acting on it, before it looks for a better model. It should also start from the simplest model: none of the other three portfolios in Table 6 has a higher Sharpe ratio after costs.
 
 ## References
 
@@ -610,9 +618,9 @@ Ridge and the net get a flag for each missing value. XGBoost learns at each spli
 
 ### How to reproduce
 
-The code is in this repository. `uv sync` installs the locked packages, and `uv run python -m cvml.demo` runs the whole path on made-up data in a few minutes, without a download. `uv run python -m cvml.data.manifest fetch` downloads the public files and compares each with its recorded hash. The full study needs a Linux machine with an NVIDIA graphics card and takes days. [docs/README.md](README.md) gives the commands in order and the file each one writes.
+The code is in this repository. `uv sync` installs the locked packages, and `uv run python -m cvml.demo` runs a small version of the path on made-up data in about two minutes, without a download. `uv run python -m cvml.data.manifest fetch` downloads the public files and compares each with its recorded hash. The full study needs a Linux machine with an NVIDIA graphics card and takes days. [docs/README.md](README.md) gives the commands in order and the file each one writes.
 
-A program fills the results in this text from the tables in `results/`. The few that come from checks outside this repository are named as such. The sentences around the numbers that depend on the outcome were written for every outcome of the rule before the tables of the holdout were there. The program picks the ones that fit the tables. None of those sentences was changed afterwards. Added after the tables of the holdout had been read: the marked paragraph in Section 4.2, two points in Section 6.8, the corrected p-value of the holdout gap in the abstract and in the conclusion, and short additions elsewhere that name the years or the holdout. A few sentences about 2008 to 2018 and about the checks were corrected or completed, and one was taken out.
+A program fills the results in this text from the tables in `results/`. The few that come from checks outside this repository are named as such. The sentences around the numbers that depend on the outcome were written for every outcome of the rule before the tables of the holdout were there. The program picked the ones that fit the tables. The history of this repository cannot show that order, because the text joined it on 31 December, after those tables. One of these paragraphs was corrected afterwards, the one on the holdout in the conclusion: it had said that XGBoost seems to rank HY bonds better than ridge, and it had left out what the holdout shows in IG. Added after the tables of the holdout had been read: the marked paragraph in Section 4.2, the paragraph on how well the models explain spreads in Section 4.3, the one on financial and other firms in Section 5.2, two points in Section 6.8, the corrected p-value of the holdout gap in the abstract and in the conclusion, and short additions elsewhere. Some sentences about 2008 to 2018 and about the checks were corrected or completed, and one was taken out.
 
 ### Data credits
 

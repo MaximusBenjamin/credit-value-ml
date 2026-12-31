@@ -14,7 +14,7 @@ The machine used for the study runs Linux inside Windows (WSL), where `nvidia-sm
 ## A normal cycle
 
 `<name>` is a short name for the job (lower-case letters, digits, `-`, `_`). Different names get
-different folders, so two people can work at once.
+different folders, so two jobs can run at once.
 
 ```sh
 scripts/box sync <name>                      # send the committed code

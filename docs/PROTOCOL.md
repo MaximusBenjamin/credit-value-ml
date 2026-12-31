@@ -1,8 +1,11 @@
 # The rules of the study, and when they were fixed
 
 The question, the decision rule, the periods and the settings were fixed before any return of a
-model was calculated. What was decided later is marked as later. Times are commit times by the
-author's clock (UTC+1).
+model was calculated. What was decided later is marked as later. Times are author times in git, by
+the author's clock (UTC+1): when a change was written. Some changes joined the main line later. For
+the rules, the settings and the code behind the first table that was at most five hours, and before
+that table was made. For some tools, tests and pages, the first version of this page among them, it
+was up to three days.
 
 ## The question
 
@@ -94,13 +97,14 @@ ridge and the net their ranks.
 
 ## Tuning and costs
 
-Ridge, XGBoost and the neural net are tuned alike: 100 settings, every January and July, from
-earlier months only and never from a return. The first 25 settings are the same at every date. Under
-protocol B a model trains on 12 months, weights halving every 3 months, in five folds, with five
-different fold assignments. The five folds are groups of issuers, so that no issuer is trained on and
-scored by the same model. Measured trading costs are taken off; half and twice their size are shown
-beside them. The cost of a trade is half the bond's own dealer bid-ask spread, or, where that is
-missing, half the median spread of a group of similar bonds.
+Ridge, XGBoost and the neural net are tuned alike, each by the loss it is fitted with (squared
+errors; for the net, one that gives large errors less weight): 100 settings, every January and July,
+from earlier months only and never from a return. The first 25 settings are the same at every date.
+Under protocol B a model trains on 12 months, the month it scores included, weights halving every 3
+months, in five folds, with five different fold assignments. The five folds are groups of issuers,
+so that no issuer is trained on and scored by the same model. Measured trading costs are taken off;
+half and twice their size are shown beside them. The cost of a trade is half the bond's own dealer
+bid-ask spread, or, where that is missing, half the median spread of a group of similar bonds.
 
 ## When each rule was fixed
 
@@ -113,8 +117,9 @@ missing, half the median spread of a group of similar bonds.
 | 24 December, 23:54 | The signals of the development period are finished |
 | 25 December, 03:03 | **The first table with a return of a model:** `main.csv`, `comparison.csv`, `monthly_long_short.csv` |
 
-Also settled between 23 and 25 December, before that table: a held bond that can not be ranked for
-a while is kept for up to three months, so that its loss counts; weights by market value at the
+Also settled between 23 and 25 December, before that table: a held bond that still has a row but
+can not be ranked is kept for up to three months, so that its loss counts, and one without a row is
+sold at once; weights by market value at the
 start of the return; the cost of a bond without a usable spread; where very large spread moves are
 counted; two more tuning dates in 2007; how the question on quintiles is read; and a stricter test
 of whether a date's own settings suit it, with new random draws.
@@ -130,9 +135,10 @@ of whether a date's own settings suit it, with new random draws.
 
 ## What a high-yield holdout result is taken to mean
 
-Written on 27 December, before the holdout was opened. The HY gap of 2008 to 2018 was +0.58. The
-verdict no longer depends on the holdout, because condition 2 fails in 2008 to 2018. What the
-holdout can show is whether the gap lasts.
+Written on 27 December, before the holdout was opened. This repository can show only that it was
+here on 29 December at 00:09, by the author date, an hour before the opening. The HY gap of 2008 to
+2018 was +0.58. The verdict no longer depends on the holdout, because condition 2 fails in 2008 to
+2018. What the holdout can show is whether the gap lasts.
 
 | HY gap in 2019 to 2025 | Meaning |
 |---|---|
@@ -141,7 +147,8 @@ holdout can show is whether the gap lasts.
 | Zero or negative, interval includes zero | The 2008 to 2018 gap probably owed much to the crisis. Not proof that it was never there |
 | Interval below zero | The gap reversed. Do not rely on it |
 
-With 83 months the test is weak. From a simulation with the spread of the development returns:
+With 83 months the test is weak. From a simulation with the spread of the development returns, which
+is not part of this repository:
 
 | If the true gap is | Chance of a positive result | Chance that the interval lies above zero |
 |---|---|---|
@@ -164,3 +171,6 @@ With 83 months the test is weak. From a simulation with the spread of the develo
   No holdout return of a model of this study had been.
 - The lock on the holdout stops accidents, not intent: the raw files hold those years, and a record
   file opens it.
+- Before publication some words on this page were corrected: what its times mean, what this
+  repository can show about the table above, how the net is tuned, that training includes the scored
+  month, and that a held bond without a row is sold at once. No rule, setting or number changed.
