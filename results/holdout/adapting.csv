@@ -1,0 +1,23 @@
+universe,measure,of,period,value,ci_low,ci_high,p_value,n
+ig,fit_gap,m1-fixed,all,0.0020181781,0.0014074425,0.0026289137,0.0001058973,83
+hy,fit_gap,m1-fixed,all,0.0010199478,-0.0001950374,0.0022349330,0.0875291226,83
+ig,fit_gap,m1-long,all,0.0234502254,0.0163406634,0.0305597873,0.0001071480,83
+hy,fit_gap,m1-long,all,0.0219786101,0.0140539540,0.0299032662,0.0003164067,83
+ig,sharpe_gap,m1 minus m1-fixed,all,-0.0246746484,-0.0865343765,0.0371850798,0.3769831245,83
+hy,sharpe_gap,m1 minus m1-fixed,all,0.2382230746,0.0652553280,0.4111908213,0.0139272859,83
+ig,sharpe_gap,m1-long minus m1,all,0.0762328138,-0.0351523683,0.1876179959,0.1496164679,83
+hy,sharpe_gap,m1-long minus m1,all,0.1425376328,-0.2829631298,0.5680383954,0.4542923311,83
+ig,edge_share,depth,all,0.4375000000,,,,16
+ig,edge_share,learning_rate,all,0.0000000000,,,,16
+ig,edge_share,trees,all,0.0000000000,,,,16
+ig,edge_share,row_share,all,0.0000000000,,,,16
+ig,edge_share,column_share,all,0.0625000000,,,,16
+ig,edge_share,min_child_weight,all,0.1875000000,,,,16
+ig,edge_share,l2,all,0.0000000000,,,,16
+hy,edge_share,depth,all,0.1875000000,,,,16
+hy,edge_share,learning_rate,all,0.0000000000,,,,16
+hy,edge_share,trees,all,0.0000000000,,,,16
+hy,edge_share,row_share,all,0.0000000000,,,,16
+hy,edge_share,column_share,all,0.0625000000,,,,16
+hy,edge_share,min_child_weight,all,0.0000000000,,,,16
+hy,edge_share,l2,all,0.0000000000,,,,16

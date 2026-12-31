@@ -1,0 +1,15 @@
+question,test,universe,estimate,p_value,adjusted_p_value,significant,sentence
+5,fit,hy,0.0010199478,0.0875291226,0.0875291226,false,not shown that adapting helps
+5,fit,ig,0.0020181781,0.0001058973,0.0004235892,true,"fits better, no detectable gain in the portfolio"
+6,fit,hy,0.0219786101,0.0003164067,0.0006328134,false,not shown that the longer window helps
+6,fit,ig,0.0234502254,0.0001071480,0.0004235892,false,not shown that the longer window helps
+7,net_sign,hy,0.1664248076,,,,not shown that classification helps
+7,net_sign,ig,0.0936840958,,,,not shown that classification helps
+1,sharpe,hy,0.3081704188,0.0733769710,0.5136387970,false,
+1,sharpe,ig,0.0260950311,0.9393943742,1.0000000000,false,
+5,sharpe,hy,0.2382230746,0.0139272859,0.1114182872,false,not shown that adapting helps
+5,sharpe,ig,-0.0246746484,0.3769831245,1.0000000000,false,"fits better, no detectable gain in the portfolio"
+6,sharpe,hy,0.1425376328,0.4542923311,1.0000000000,false,not shown that the longer window helps
+6,sharpe,ig,0.0762328138,0.1496164679,0.7480823395,false,not shown that the longer window helps
+7,sharpe,hy,-0.1964982500,0.0964978454,0.5789870724,false,not shown that classification helps
+7,sharpe,ig,0.0011134284,0.9859435224,1.0000000000,false,not shown that classification helps
