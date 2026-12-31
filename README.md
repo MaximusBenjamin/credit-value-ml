@@ -119,4 +119,4 @@ and in which order a result is made, is in [docs/README.md](docs/README.md).
 The test that decides the study is the equal-weighted cosine test of Lazarus, Lewis, Stock and
 Watson (2018), *Journal of Business & Economic Statistics* 36(4).
 
-No licence has been chosen for the code of this repository yet.
+The code of this repository is under the [MIT licence](LICENSE).

@@ -18,7 +18,7 @@ Please cite:
   Finance Review* 11(2), 207-264. <https://doi.org/10.1561/104.00000112>
 
 The licences are the ones each repository states for itself, for its data. The publisher of the
-bond data states MIT for its own code; that is the licence of their code, not of the code here.
+bond data states MIT for its own code; that licence covers their code, not the data.
 Results in this repository are derived from these files; the files themselves are not
 redistributed here.
 
