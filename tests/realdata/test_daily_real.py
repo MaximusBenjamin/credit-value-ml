@@ -1,4 +1,4 @@
-"""C17-C20 and C52 on the real panels.
+"""Trading costs, spreads, convexity and the holdout lock, on the real daily and monthly panels.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The holdout stays closed: per bond, no test here reads a value of the

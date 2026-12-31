@@ -1,5 +1,5 @@
-"""The regime tests stay silent in a world that stands still (C88) and speak when it
-changes (C89).
+"""The regime tests stay silent in a world that stands still and speak when it
+changes.
 
 A *time line* is a made-up panel that looks the same at every date: each half-year is
 the last six months of a panel of its own, with its own bonds and issuers. One long
@@ -55,10 +55,10 @@ ISSUERS = 200
 HY_SHARE = 0.35
 C88_SEEDS = range(1, 51)
 C89_SEEDS = range(101, 111)
-# The most time lines of C88 that may say "adapting helps", and the most whose
+# The most time lines of the still world that may say "adapting helps", and the most whose
 # own-date interval may leave out 0.
 C88_LIMIT = 5
-# Every date of the development run; the relation of C89 changes at the 13th.
+# Every date of the development run; the relation of the changing world changes at the 13th.
 DATES = sorted({s.month for s in run_signals.studies("m1", "development", STUDY)})
 CHANGE = DATES[12]
 # The first half-year fills the training window of the first month that M1-fixed is

@@ -1,8 +1,8 @@
-"""C03-C06, C08, C09, C11 and C20 on the real panel.
+"""The monthly bond panel on the real file.
 
 Runs in a box job, where ``CVML_ROOT`` is set; without it these tests are
 skipped. The holdout stays closed: no test here reads a return of this study
-after 2018-12, and C04 takes its medians over the development period.
+after 2018-12, and the medians are taken over the development period.
 """
 
 import logging
@@ -114,7 +114,7 @@ def test_C09_real_panel_defaults(table: pl.DataFrame, forward: pl.DataFrame) -> 
     )
     whole = dict(flagged.group_by("ineligible_reason").len().iter_rows())
     print(f"all months: flags the month before {whole}")
-    # None is in default already. Some have no spread, so section 4.2 keeps them out.
+    # None is in default already. Some have no spread, so they are not eligible.
     assert flagged.height == 1106
     assert set(whole) <= {None, "no_spread"}
 

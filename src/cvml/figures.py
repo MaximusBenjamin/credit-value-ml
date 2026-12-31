@@ -101,7 +101,7 @@ _STYLE: list[str | dict[str, Any]] = [
 
 @style.context(_STYLE)
 def render(figure: Figure, kind: str = "svg") -> bytes:
-    """The bytes of ``figure`` as an ``svg`` or ``pdf`` file, without a date."""
+    """The bytes of ``figure`` as a file without a date; ``kind`` is ``svg`` or ``pdf``."""
     buffer = io.BytesIO()
     undated = {"svg": "Date", "pdf": "CreationDate"}[kind]
     figure.savefig(buffer, format=kind, metadata={undated: None})
@@ -506,8 +506,8 @@ def _read(results: Path) -> dict[str, dict[str, pl.DataFrame]]:
 def main(argv: Sequence[str] | None = None, *, root: Path = _REPOSITORY) -> int:
     """Write the five figures into ``results/figures``.
 
-    ``root`` is the folder that holds ``results``, for tests. Every figure is
-    drawn before the first file is written.
+    ``argv`` are the arguments, none or ``--pdf FOLDER``. ``root`` is the folder that
+    holds ``results``, for tests. Every figure is drawn before the first file is written.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # Writing a PDF logs every table of the font.

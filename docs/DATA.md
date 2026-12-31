@@ -13,9 +13,9 @@ yourself, and the code checks that they are the pinned ones.
 Please cite:
 
 - Dickerson, A., Robotti, C., & Rossetti, G. (2026). The Corporate Bond Factor Replication Crisis.
-  Working paper.
+  Working paper, arXiv [2604.07880](https://arxiv.org/abs/2604.07880).
 - Chen, A. Y., & Zimmermann, T. (2022). Open Source Cross-Sectional Asset Pricing. *Critical
-  Finance Review* 11(2), 207-264.
+  Finance Review* 11(2), 207-264. <https://doi.org/10.1561/104.00000112>
 
 The licences are the ones each repository states for itself, for its data. The publisher of the
 bond data states MIT for its own code; that is the licence of their code, not of the code here.

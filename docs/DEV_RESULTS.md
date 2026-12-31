@@ -1,3 +1,5 @@
+Written before the holdout was opened; the paper is the final text.
+
 # What the development results support
 
 This covers return months 2008-01 to 2018-12. The holdout (2019 to 2025) is still closed.

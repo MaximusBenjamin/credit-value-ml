@@ -106,6 +106,7 @@ that the test covers. This is what each one checks.
 | C89 | where something changes, it is found |
 | C91 | the advantage of a date's own settings, worked a second way |
 | C100 | a lucky random draw does not count as an advantage |
+| C111 | the published counts of the made-up worlds follow from the published table |
 
 ### Long runs and the compute machine
 

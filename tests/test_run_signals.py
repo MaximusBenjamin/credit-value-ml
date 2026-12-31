@@ -1,4 +1,4 @@
-"""The run code on the artificial panel: C20, C49, C50 and C74.
+"""The run code on the artificial panel: the holdout lock, resuming and complete signals.
 
 The artificial panel runs from 2002-08 to 2019-03, so it has holdout months that
 must not show. The tuned models run with three trials of small models, on a few
@@ -176,7 +176,7 @@ def _assert_same_units(first: Path, second: Path) -> None:
 def complete(tmp_path_factory: pytest.TempPathFactory) -> Done:
     """Every formation month of the development period."""
     job = _job(tmp_path_factory.mktemp("complete"))
-    # The worker builds the inputs, so it is there that C20 needs the holdout closed.
+    # The worker builds the inputs, so it is there that the holdout has to be closed.
     assert _run(job, None, worker=_worker("closed", 0, job / "HOLDOUT_OPENED.json")) == 0
     return _done(job)
 
@@ -189,7 +189,7 @@ def short(tmp_path_factory: pytest.TempPathFactory) -> Done:
     return _done(job)
 
 
-# --- C50: every eligible bond has a signal -----------------------------------
+# --- every eligible bond has a signal ----------------------------------------
 
 
 def test_C50_every_eligible_bond_of_every_formation_month_has_one_l0_signal(
@@ -306,7 +306,7 @@ def test_every_stage_key_holds_the_folds_digest_and_the_hash_of_what_it_reads(
     )
 
 
-# --- C20: the holdout ---------------------------------------------------------
+# --- the holdout --------------------------------------------------------------
 
 
 def test_C20_no_table_of_the_run_holds_a_value_of_a_holdout_month(complete: Done) -> None:
@@ -723,7 +723,7 @@ def test_C97_a_month_computed_alone_is_what_it_is_in_a_longer_run(
     _assert_units_equal(found, _stage_units(tuned.job))
 
 
-# --- C49 and C74: kill and resume the tuned models ------------------------------
+# --- kill and resume the tuned models -------------------------------------------
 
 
 @cache
@@ -913,7 +913,7 @@ def test_a_pool_of_a_signal_stage_starts_with_one_thread_per_library(
     assert json.loads(seen.read_text()) == {"signals": ["1", "1", "1"]}
 
 
-# --- C49: kill and resume -----------------------------------------------------
+# --- kill and resume ----------------------------------------------------------
 
 
 def _worker(how: str, after: int, marker: Path) -> tuple[str, ...]:

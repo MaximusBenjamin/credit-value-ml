@@ -126,6 +126,7 @@ of whether a date's own settings suit it, with new random draws.
 | 26 December | `after_the_fact.csv`: checks chosen after the result was seen | They decide nothing and are named so |
 | 27 December, before `adapting.csv` was made | "Market regime" may only be said if the retuned settings also fit significantly better, not only if the interval of a date's own advantage lies above zero | It came from runs on made-up data (`results/regime_check.csv`) and only makes the claim harder. The column `regime_word_allowed` still shows the first rule |
 | 28 December, before anything of the holdout was read or counted | A main series that lacks a month stops the run. A side series that lacks one is shown without numbers | It names no result and changes no number of 2008 to 2018 |
+| 31 December, after the holdout was read | `results/holdout/after_the_fact.csv`: checks of the holdout chosen after it was read | They decide nothing and are named so |
 
 ## What a high-yield holdout result is taken to mean
 
@@ -152,6 +153,10 @@ With 83 months the test is weak. From a simulation with the spread of the develo
 
 - The rule, the settings and the first tables are separate commits, in this order. The times are
   those of the author's computer; no outside service has stamped them.
+- The holdout was opened on 29 December 2026 at 01:06. This page was written at 00:09 that day,
+  with three sentences added at 00:30, and joined the main line afterwards, so in the history it
+  stands after the opening; its author date shows when it was written. This line and the row of
+  31 December came later.
 - The history was rewritten once before publication. The commit ids changed, the order and the
   times did not.
 - The holdout is not blind. Everybody knows roughly how credit markets did after 2019, and average

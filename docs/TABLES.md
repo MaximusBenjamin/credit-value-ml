@@ -78,15 +78,33 @@ over all bonds.
 
 ### `results/checks.csv`
 
-Written by hand from the output of two tests. Code of `7708681`. These are numbers that no result
-table holds; `scripts/fill_numbers.py` reads them, and the result tables, to fill in the numbers of
-the paper.
+Written by hand from the output of tests. These are numbers that no result table holds;
+`scripts/fill_numbers.py` reads them, and the result tables, to fill in the numbers of the paper.
+The `c45_` and `long_only_` rows are of the code of `7708681`, the others of `4966e22`.
 
 | Column | Meaning |
 |---|---|
-| `name` | the names with `hy_bonds` in them: fewest (`min`) and most (`max`) HY bonds in a month of the made-up panel that the neural net is judged on, and (`four_times`) of one with four times the issuers. `long_only_forced_sales_ig`, `_hy`: mean share of the long-only portfolio a month that has to be sold, sorting on the published spread |
-| `value` | a count of bonds, or a share from 0 to 1 |
-| `made_by` | the test that prints the number |
+| `name` | the names with `hy_bonds` in them: fewest (`min`) and most (`max`) HY bonds in a month of the made-up panel that the neural net is judged on, and (`four_times`) of one with four times the issuers. `long_only_forced_sales_ig`, `_hy`: mean share of the long-only portfolio a month that has to be sold, sorting on the published spread. `regime_`: counts of the time lines of `regime_check.csv`, per universe. In the still world: the retuned settings fit significantly better (`still_fit_helps`) or significantly worse (`still_fit_worse`) than the fixed ones, and the interval of the own-date advantage lies above 0 (`still_own_date_above`); the last also in the changing world (`changed_own_date_above`). `default_events`, `default_events_not_reached`: defaults in the whole bond file, 2002 to 2025, and those that no month-to-month return reaches |
+| `value` | a count, or a share from 0 to 1 |
+| `made_by` | the test that prints or asserts the number |
+
+## Runs on made-up data
+
+### `results/regime_check.csv`
+
+`CVML_REGIME=1 pytest tests/test_regime.py` computes the time lines; the table holds the numbers
+of the saved results, digit for digit. Code of `4c61b1a`. No real bond enters. One row per time
+line and universe.
+
+| Column | Meaning |
+|---|---|
+| `world`, `seed` | `still` (the truth is the same at every date) or `changing` (it changes at the 13th retuning date), and the number of the time line |
+| `system` | where the line was computed, `macos` or `linux` |
+| `universe` | `ig` or `hy` |
+| `bonds_a_month_mean`, `bonds_a_month_lowest`, `bonds_a_month_highest` | eligible bonds a month: the mean, and the lowest and highest half-year |
+| `fit_gap`, `p_value` | monthly squared error of the fixed settings minus that of the retuned ones, and its two-sided p-value; positive: retuning fits better |
+| `fit_gap_after` | the same gap over the months from the date of the change on, in both worlds |
+| `advantage`, `ci_low`, `ci_high` | own-date advantage in squared error, and its 95% interval |
 
 ## The records of the long runs
 
@@ -115,6 +133,62 @@ No return enters.
 | `mse` | mean squared error of the target, the log spread minus its mean of the month and universe |
 
 Empty `r2` and `mse`: the two arms that predict spread quintiles predict no number to compare.
+
+## The holdout
+
+### `results/HOLDOUT_OPENED.json`
+
+The record of the one opening of the holdout, committed before the first holdout run. While
+it is there and its `settings_hash` fits, the lock on the holdout is open.
+
+| Key | Meaning |
+|---|---|
+| `commit` | the commit whose code and settings the holdout was opened for |
+| `opened_at` | the time, with its offset from UTC |
+| `approved_by` | who said yes |
+| `settings_hash` | SHA-256 of `config/study.toml` |
+
+### `results/holdout/`
+
+The tables of return months 2019-01 to 2025-11, 83 months, made by the same commands with
+`--period holdout` and the code of `3eff66b`. Each has the columns of the file of the same name in
+`results/dev/`, described below: `adapting.csv`, `attrition.csv`, `chosen_settings.csv`,
+`classification.csv`, `comparison.csv`, `decomposition.csv`, `decomposition_limits.csv`,
+`decomposition_third.csv`, `fit.csv`, `fit_variants.csv`, `longonly.csv`, `main.csv`,
+`missing.csv`, `monthly_long_short.csv`, `risk_control.csv`, `secondary_tests.csv`, and the records
+`signals.json` and `variants.json`. The signals were made at `30847ca` and the variants at
+`4cdcfd9`, commits that add only the record and result files.
+
+What differs from the development tables:
+
+- **`comparison.csv`: the gap and its p-value are those of the holdout months, but
+  `p_value_holm`, the verdict and the conditions are those of the whole rule.** So `p_value_holm`
+  is the corrected p-value of **2008 to 2018.** The corrected p-value of the holdout gap is
+  `adjusted_p_value` in `results/holdout/attrition.csv`, in the rows with `variant` `main`.
+- `comparison.csv`: `non_callable` in HY has a portfolio in 60 of the 83 months, so it has counts
+  and no numbers. `note_large_move` is always empty, as the third condition is one of the
+  development period.
+- No repeated tunings and no swaps of settings were run. So `chosen_settings.csv` has the runs
+  `retuned` and `fixed` only, and `adapting.csv` only `fit_gap`, `sharpe_gap` and `edge_share`,
+  over all months.
+- `variants.json` and `adapting.csv`: the settings chosen once, `m1-fixed`, are those of the
+  development run.
+- `decomposition.csv` has the window `2020` where the development table has `2008-09`.
+
+## Figures
+
+### `results/figures/`
+
+`python -m cvml.figures`, from the tables of `results/dev/` and `results/holdout/`. The same
+tables give the same bytes. The figures have no columns; the table behind each is named here.
+
+| File | Shows | Drawn from |
+|---|---|---|
+| `cumulative.svg` | cumulative net return of L1 and M1 at equal risk | `monthly_long_short.csv`, `main.csv` |
+| `gaps.svg` | the primary gap and its repeats, with 95% intervals | `comparison.csv` |
+| `sharpe_parts.svg` | the net Sharpe ratio of each model, split into parts | `main.csv` |
+| `depth.svg` | the chosen tree depth over time, above the median spread | `chosen_settings.csv` |
+| `parts_by_period.svg` | the parts of the yearly return by window | `decomposition.csv` |
 
 ## The main result
 

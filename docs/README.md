@@ -67,6 +67,7 @@ All paths are below `src/cvml/`.
 | `evaluate/classification.py` | spread quintile against exact spread |
 | `evaluate/adapting.py` | whether retuning, or a longer window, helps |
 | `evaluate/secondary.py` | the correction over the tests of the secondary questions |
+| `figures.py` | the five figures of the paper, from the result tables |
 
 ### Running and testing
 
@@ -106,11 +107,12 @@ steps from `results/` of the commit it runs, so fetch and commit them before the
 | | `python -m cvml.evaluate.adapting` | S, C, O | `adapting.csv`, `chosen_settings.csv` |
 | | `python -m cvml.evaluate.classification` | S, C, O | `classification.csv` |
 | 7. Last | `python -m cvml.evaluate.secondary` | L | `secondary_tests.csv` |
+| 8. Figures | `python -m cvml.figures` | L | `results/figures/*.svg` |
 
 What "Needs" means:
 
-- **L**: runs on a laptop. The checks of step 2 need the raw files; `after_the_fact` and
-  `secondary` need only result tables.
+- **L**: runs on a laptop. The checks of step 2 need the raw files; `after_the_fact`,
+  `secondary` and `figures` need only result tables.
 - **C**: `CVML_COMMIT`, the full commit id of the code. A job of `scripts/box` sets it; elsewhere,
   `CVML_COMMIT=$(git rev-parse HEAD)`.
 - **O**: `CVML_OUT`, the job folder, laid out as `out/<name>/<commit12>`. A job sets it.

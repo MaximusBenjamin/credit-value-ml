@@ -103,9 +103,9 @@ and in which order a result is made, is in [docs/README.md](docs/README.md).
 | [Open Source Asset Pricing](https://www.openassetpricing.com), Hugging Face [`OpenSourceAP/CrossSection`](https://huggingface.co/datasets/OpenSourceAP/CrossSection), commit `ad1dfba5a6d80c4ce53ce6b8127f5a949dda1e40` | stock signals | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 - Dickerson, A., Robotti, C., & Rossetti, G. (2026). The Corporate Bond Factor Replication Crisis.
-  Working paper.
+  Working paper, arXiv [2604.07880](https://arxiv.org/abs/2604.07880).
 - Chen, A. Y., & Zimmermann, T. (2022). Open Source Cross-Sectional Asset Pricing. *Critical
-  Finance Review* 11(2), 207-264.
+  Finance Review* 11(2), 207-264. <https://doi.org/10.1561/104.00000112>
 
 The test that decides the study is the equal-weighted cosine test of Lazarus, Lewis, Stock and
 Watson (2018), *Journal of Business & Economic Statistics* 36(4).

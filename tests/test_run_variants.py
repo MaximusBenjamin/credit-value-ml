@@ -1,4 +1,4 @@
-"""The variant run on the artificial panel: C49, C85 and C92 for its arms.
+"""The variant run on the artificial panel: resuming, and what each arm is fitted on.
 
 A development run (L1 and M1, three trials of small models) is made first, as the
 variants read its inputs, trials and thresholds. The net arms run only where
@@ -736,7 +736,7 @@ def test_the_command_line_passes_the_months_on(
     ]
 
 
-# --- C85 and C92: what each arm's fit receives ----------------------------------
+# --- what each arm's fit receives -----------------------------------------------
 
 
 class Fit(NamedTuple):
@@ -960,7 +960,7 @@ def test_an_interrupted_run_ends_the_stage_beside_it(
         os.kill(int(pid_file.read_text()), 0)
 
 
-# --- C49: kill and resume, and a pool -------------------------------------------
+# --- kill and resume, and a pool ------------------------------------------------
 
 
 def _assert_same_results(job: Path, wanted: Done) -> None:
