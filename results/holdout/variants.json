@@ -1,0 +1,88 @@
+{
+ "period": "holdout",
+ "stages": {
+  "tune-m1-fixed": {
+   "root": "t18b/aeb4172ed75a/run/tune-m1-fixed",
+   "key": {
+    "commit": "aeb4172ed75a168465ec062faabe5d6dbe609151",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "beb835df72bffaa6f30e1296cf98caad825a12074cc1c5bdce6f64c4ef282622",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-variants": {
+   "root": "t24/4cdcfd9b7ee0/run/tune-variants",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-variants": {
+   "root": "t24/4cdcfd9b7ee0/run/signals-variants",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-m1-long": {
+   "root": "t24/4cdcfd9b7ee0/run/tune-m1-long",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-m1-long": {
+   "root": "t24/4cdcfd9b7ee0/run/signals-m1-long",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "tune-m2-variants": {
+   "root": "t24/4cdcfd9b7ee0/run/tune-m2-variants",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  },
+  "signals-m2-variants": {
+   "root": "t24/4cdcfd9b7ee0/run/signals-m2-variants",
+   "key": {
+    "commit": "4cdcfd9b7ee034edbe108b4d499f46f68b6d0bf6",
+    "settings_hash": "9c286c2e750029d429602b5e5f1c7a53f6868eb02d4d0f0d93e2c5bbefbb10f2",
+    "input_hash": "68e4e417736f3e177a7b9a6d391c37cef52e734bfbbf207eca56f7a3dd8a8390",
+    "folds_digest": "d8720a5f14f3d7407269f04bbf2593d0a331b4919fecab1adf4f6e06f0eeba3a"
+   }
+  }
+ },
+ "signals": {
+  "m1-fixed/b": "signals-variants",
+  "m1-long/b": "signals-m1-long",
+  "m1-huber/b": "signals-variants",
+  "m1-class/b": "signals-variants",
+  "m2-squared/b": "signals-m2-variants",
+  "m2-class/b": "signals-m2-variants",
+  "m1-complete/b": "signals-variants",
+  "l1-complete/b": "signals-variants",
+  "m1-noaccounts/b": "signals-variants",
+  "l1-noaccounts/b": "signals-variants"
+ },
+ "trials": {
+  "m1-fixed": "tune-m1-fixed",
+  "m1-long": "tune-m1-long",
+  "m1-huber": "tune-variants",
+  "m1-class": "tune-variants",
+  "m2-squared": "tune-m2-variants",
+  "m2-class": "tune-m2-variants"
+ }
+}
