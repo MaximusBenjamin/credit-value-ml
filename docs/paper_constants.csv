@@ -1,0 +1,172 @@
+name,words,reason
+n001,2008-01,"config/study.toml, periods.development.first"
+n002,2018-12,"config/study.toml, periods.development.last"
+n003,2019-01,"config/study.toml, periods.holdout.first"
+n004,2025-11,"config/study.toml, periods.holdout.last"
+n005,12,"config/study.toml, protocol.train_months"
+n006,3.0,"config/study.toml, protocol.half_life_months"
+n007,5,"config/study.toml, protocol.folds"
+n008,100,"config/study.toml, models.tuning_trials"
+n009,25,"config/study.toml, models.shared_trials"
+n010,"1, 3, 5","config/study.toml, models.score_lags"
+n011,2,"config/study.toml, models.net_seeds_per_assignment"
+n012,50,"config/study.toml, portfolio.min_bonds_per_month"
+n013,0.05,"config/study.toml, decision.significance"
+n014,0.8,"config/study.toml, decision.power"
+n015,40.0,"config/study.toml, inputs.tmat_cap_years"
+n016,20261223,"config/study.toml, base_seed"
+n017,1,"number of a section, table or figure, counted by assemble.py"
+n018,Table 1,"number of a section, table or figure, counted by assemble.py"
+n019,3,"number of a section, table or figure, counted by assemble.py"
+n020,3.1,"number of a section, table or figure, counted by assemble.py"
+n021,3.2,"number of a section, table or figure, counted by assemble.py"
+n022,Table 2,"number of a section, table or figure, counted by assemble.py"
+n023,3.3,"number of a section, table or figure, counted by assemble.py"
+n024,3.4,"number of a section, table or figure, counted by assemble.py"
+n025,3.5,"number of a section, table or figure, counted by assemble.py"
+n026,4,"number of a section, table or figure, counted by assemble.py"
+n027,4.1,"number of a section, table or figure, counted by assemble.py"
+n028,Table 3,"number of a section, table or figure, counted by assemble.py"
+n029,Table 4,"number of a section, table or figure, counted by assemble.py"
+n030,Figure 1,"number of a section, table or figure, counted by assemble.py"
+n031,4.2,"number of a section, table or figure, counted by assemble.py"
+n032,Table 5,"number of a section, table or figure, counted by assemble.py"
+n033,4.3,"number of a section, table or figure, counted by assemble.py"
+n034,Table 6,"number of a section, table or figure, counted by assemble.py"
+n035,Table 7,"number of a section, table or figure, counted by assemble.py"
+n036,4.4,"number of a section, table or figure, counted by assemble.py"
+n037,4.5,"number of a section, table or figure, counted by assemble.py"
+n038,Table 8,"number of a section, table or figure, counted by assemble.py"
+n039,Figure 2,"number of a section, table or figure, counted by assemble.py"
+n040,5.1,"number of a section, table or figure, counted by assemble.py"
+n041,Table 9,"number of a section, table or figure, counted by assemble.py"
+n042,Figure 3,"number of a section, table or figure, counted by assemble.py"
+n043,5.2,"number of a section, table or figure, counted by assemble.py"
+n044,Table 10,"number of a section, table or figure, counted by assemble.py"
+n045,Table 11,"number of a section, table or figure, counted by assemble.py"
+n046,5.3,"number of a section, table or figure, counted by assemble.py"
+n047,5.4,"number of a section, table or figure, counted by assemble.py"
+n048,6,"number of a section, table or figure, counted by assemble.py"
+n049,Table 12,"number of a section, table or figure, counted by assemble.py"
+n050,6.1,"number of a section, table or figure, counted by assemble.py"
+n051,Table 13,"number of a section, table or figure, counted by assemble.py"
+n052,6.2,"number of a section, table or figure, counted by assemble.py"
+n053,Table 14,"number of a section, table or figure, counted by assemble.py"
+n054,Figure 4,"number of a section, table or figure, counted by assemble.py"
+n055,6.3,"number of a section, table or figure, counted by assemble.py"
+n056,Table 15,"number of a section, table or figure, counted by assemble.py"
+n057,6.4,"number of a section, table or figure, counted by assemble.py"
+n058,Table 16,"number of a section, table or figure, counted by assemble.py"
+n059,6.5,"number of a section, table or figure, counted by assemble.py"
+n060,Table 17,"number of a section, table or figure, counted by assemble.py"
+n061,Figure 5,"number of a section, table or figure, counted by assemble.py"
+n062,6.6,"number of a section, table or figure, counted by assemble.py"
+n063,6.7,"number of a section, table or figure, counted by assemble.py"
+n064,Table 18,"number of a section, table or figure, counted by assemble.py"
+n065,6.8,"number of a section, table or figure, counted by assemble.py"
+n066,Table 19,"number of a section, table or figure, counted by assemble.py"
+n067,7,"number of a section, table or figure, counted by assemble.py"
+n068,8,"number of a section, table or figure, counted by assemble.py"
+n069,Table 20,"number of a section, table or figure, counted by assemble.py"
+n070,Table 21,"number of a section, table or figure, counted by assemble.py"
+n071,Section 2,"points to a section, table or figure"
+n072,Section 3,"points to a section, table or figure"
+n073,Section 4,"points to a section, table or figure"
+n074,Section 5,"points to a section, table or figure"
+n075,Section 6,"points to a section, table or figure"
+n076,Section 7,"points to a section, table or figure"
+n077,Section 8,"points to a section, table or figure"
+n078,Section 3.5,"points to a section, table or figure"
+n079,Section 4.2,"points to a section, table or figure"
+n080,Section 6.8,"points to a section, table or figure"
+n081,Section 5.2,"points to a section, table or figure"
+n082,Merton (1974),cites https://doi.org/10.1111/j.1540-6261.1974.tb03058.x
+n083,"Correia, Richardson and Tuna (2012)",cites https://doi.org/10.1007/s11142-012-9191-x
+n084,Houweling and van Zundert (2017),cites https://doi.org/10.2469/faj.v73.n2.1
+n085,"Israel, Palhares and Richardson (2018)",cites https://lbsresearch.london.edu/id/eprint/884/
+n086,"Bartram, Grinblatt and Nozawa (2025)",cites https://doi.org/10.1017/S0022109024000048
+n087,"Bali, Goyal, Huang, Jiang and Wen (2020)",cites https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3686164
+n088,"Feng, He, Wang and Wu (2025)",cites https://doi.org/10.1016/j.jbankfin.2024.107372
+n089,"Bell, Kakhbod, Lettau and Nazemi (2026)",cites https://doi.org/10.1016/j.jfineco.2026.104294
+n090,"Kelly, Palhares and Pruitt (2023)",cites https://doi.org/10.1111/jofi.13233
+n091,"Qiao, Shi and Zhu (2025)",cites https://www.pbcsf.tsinghua.edu.cn/__local/D/08/E0/762FDAFBA6C0E31DD3F3E0C0696_EE0D73B6_8D450E.pdf
+n092,Ivashchenko and Kosowski (2024),cites https://doi.org/10.1080/0015198X.2024.2360390
+n093,"'t Hoen, Houweling and Messow (2025)",cites https://doi.org/10.1080/0015198X.2025.2483183
+n094,Imagawa (2026),cites https://arxiv.org/abs/2612.21541
+n095,Geertsema and Lu (2023),cites https://doi.org/10.1111/1475-679X.12464
+n096,"Collin-Dufresne, Goldstein and Martin (2001)",cites https://doi.org/10.1111/0022-1082.00402
+n097,Gilchrist and Zakrajšek (2012),cites https://doi.org/10.1257/aer.102.4.1692
+n098,"Dickerson, Robotti and Rossetti (2026)",cites https://doi.org/10.2139/ssrn.6088966
+n099,"Chen and Zimmermann, 2022",cites https://doi.org/10.1561/104.00000112
+n100,"Chen and Guestrin, 2016",cites https://doi.org/10.1145/2939672.2939785
+n101,"Grinsztajn, Oyallon and Varoquaux, 2022",cites https://arxiv.org/abs/2207.08815
+n102,"Akiba, Sano, Yanase, Ohta and Koyama (2019)",cites https://doi.org/10.1145/3292500.3330701
+n103,Ben Dor and others (2007),cites https://doi.org/10.3905/jpm.2007.674795
+n104,Ledoit and Wolf (2008),cites https://doi.org/10.1016/j.jempfin.2008.03.002
+n105,"Lazarus, Lewis, Stock and Watson (2018)",cites https://doi.org/10.1080/07350015.2018.1506926
+n106,Newey and West (1987),cites https://doi.org/10.2307/1913610
+n107,"Lazarus, Lewis, Stock and Watson, 2018",cites https://doi.org/10.1080/07350015.2018.1506926
+n108,Holm (1979),cites https://www.jstor.org/stable/4615733
+n109,"Edwards, Harris and Piwowar (2007)",cites https://doi.org/10.1111/j.1540-6261.2007.01240.x
+n110,"Akiba, T., Sano, S., Yanase, T., Ohta, T., & Koyama, M. (2019). Optuna: A Next-generation Hyperparameter Optimization Framework. Proceedings of KDD '19, 2623-2631.","reference, opened at its address"
+n111,"Bali, T. G., Goyal, A., Huang, D., Jiang, F., & Wen, Q. (2020). Predicting Corporate Bond Returns: Merton Meets Machine Learning. Working paper, revised 2022.","reference, opened at its address"
+n112,"Bartram, S. M., Grinblatt, M., & Nozawa, Y. (2025). Book-to-Market, Mispricing, and the Cross Section of Corporate Bond Returns. Journal of Financial and Quantitative Analysis 60(3), 1185-1233.","reference, opened at its address"
+n113,"Bell, S., Kakhbod, A., Lettau, M., & Nazemi, A. (2026). Glass box machine learning and corporate bond returns. Journal of Financial Economics 181, 104294.","reference, opened at its address"
+n114,"Ben Dor, A., Dynkin, L., Hyman, J., Houweling, P., van Leeuwen, E., & Penninga, O. (2007). DTS (Duration Times Spread). Journal of Portfolio Management 33(2), 77-100.","reference, opened at its address"
+n115,"Chen, A. Y., & Zimmermann, T. (2022). Open Source Cross-Sectional Asset Pricing. Critical Finance Review 11(2), 207-264.","reference, opened at its address"
+n116,"Chen, T., & Guestrin, C. (2016). XGBoost: A Scalable Tree Boosting System. Proceedings of KDD '16, 785-794.","reference, opened at its address"
+n117,"Collin-Dufresne, P., Goldstein, R. S., & Martin, J. S. (2001). The Determinants of Credit Spread Changes. Journal of Finance 56(6), 2177-2207.","reference, opened at its address"
+n118,"Correia, M., Richardson, S., & Tuna, A. İ. (2012). Value investing in credit markets. Review of Accounting Studies 17(3), 572-609.","reference, opened at its address"
+n119,"Dickerson, A., Robotti, C., & Rossetti, G. (2026). The Corporate Bond Factor Replication Crisis. Working paper, arXiv 2604.07880.","reference, opened at its address"
+n120,"Edwards, A. K., Harris, L. E., & Piwowar, M. S. (2007). Corporate Bond Market Transaction Costs and Transparency. Journal of Finance 62(3), 1421-1451.","reference, opened at its address"
+n121,"Feng, G., He, X., Wang, Y., & Wu, C. (2025). Predicting individual corporate bond returns. Journal of Banking & Finance 171, 107372.","reference, opened at its address"
+n122,"Geertsema, P., & Lu, H. (2023). Relative Valuation with Machine Learning. Journal of Accounting Research 61(1), 329-376.","reference, opened at its address"
+n123,"Gilchrist, S., & Zakrajšek, E. (2012). Credit Spreads and Business Cycle Fluctuations. American Economic Review 102(4), 1692-1720.","reference, opened at its address"
+n124,"Grinsztajn, L., Oyallon, E., & Varoquaux, G. (2022). Why do tree-based models still outperform deep learning on typical tabular data? NeurIPS 2022, Datasets and Benchmarks. arXiv 2207.08815.","reference, opened at its address"
+n125,"Holm, S. (1979). A Simple Sequentially Rejective Multiple Test Procedure. Scandinavian Journal of Statistics 6(2), 65-70.","reference, opened at its address"
+n126,"Houweling, P., & van Zundert, J. (2017). Factor Investing in the Corporate Bond Market. Financial Analysts Journal 73(2), 100-115.","reference, opened at its address"
+n127,"Imagawa, K. (2026). Corporate Bond Valuation with Machine Learning: Model Choice and Investment Performance. arXiv 2612.21541.","reference, opened at its address"
+n128,"Israel, R., Palhares, D., & Richardson, S. (2018). Common Factors in Corporate Bond Returns. Journal of Investment Management 16(2), 17-46.","reference, opened at its address"
+n129,"Ivashchenko, A., & Kosowski, R. (2024). Transaction Costs and Capacity of Systematic Corporate Bond Strategies. Financial Analysts Journal 80(4), 53-80.","reference, opened at its address"
+n130,"Kelly, B., Palhares, D., & Pruitt, S. (2023). Modeling Corporate Bond Returns. Journal of Finance 78(4), 1967-2008.","reference, opened at its address"
+n131,"Lazarus, E., Lewis, D. J., Stock, J. H., & Watson, M. W. (2018). HAR Inference: Recommendations for Practice. Journal of Business & Economic Statistics 36(4), 541-559.","reference, opened at its address"
+n132,"Ledoit, O., & Wolf, M. (2008). Robust performance hypothesis testing with the Sharpe ratio. Journal of Empirical Finance 15(5), 850-859.","reference, opened at its address"
+n133,"Merton, R. C. (1974). On the Pricing of Corporate Debt: The Risk Structure of Interest Rates. Journal of Finance 29(2), 449-470.","reference, opened at its address"
+n134,"Newey, W. K., & West, K. D. (1987). A Simple, Positive Semi-Definite, Heteroskedasticity and Autocorrelation Consistent Covariance Matrix. Econometrica 55(3), 703-708.","reference, opened at its address"
+n135,"Qiao, F., Shi, Z., & Zhu, Y. (2025). Harness Machine Learning with Carry. Working paper, version of 31 May 2025.","reference, opened at its address"
+n136,"'t Hoen, R.-J., Houweling, P., & Messow, P. (2025). True Value Investing in the Corporate Bond Market. Financial Analysts Journal 81(3), 100-121.","reference, opened at its address"
+n137,60 to 80%,"share of gains taken by costs, abstract of Qiao, Shi and Zhu (2025)"
+n138,132 return months,"length of the development period, config/study.toml"
+n139,83 months,"length of the holdout, config/study.toml"
+n140,50 bonds,"portfolio.min_bonds_per_month, config/study.toml"
+n141,"$$\hat D = \sqrt{12}\,\left(\hat S_{\mathrm{XGB}} - \hat S_{\mathrm{ridge}}\right), \qquad \hat S = \bar r / \hat\sigma,$$","formula of the method (stats.py, compare.py, decompose.py)"
+n142,"$$\psi_t = z_t - \tfrac{1}{2}\hat S\left(z_t^2 - 1\right), \qquad z_t = (r_t - \bar r)/\hat\sigma,$$","formula of the method (stats.py, compare.py, decompose.py)"
+n143,"$$\Lambda_j = \sqrt{\tfrac{2}{T}}\,\sum_{t=1}^{T} u_t \cos\left(\pi j\,\tfrac{t - 1/2}{T}\right), \qquad \mathrm{se}^2 = \frac{1}{T}\cdot\frac{1}{\nu}\sum_{j=1}^{\nu}\Lambda_j^2, \qquad \nu = \lfloor 0.4\,T^{2/3} \rfloor .$$","formula of the method (stats.py, compare.py, decompose.py)"
+n144,$\nu = 10$,"formula of the method (stats.py, compare.py, decompose.py)"
+n145,$\nu = 7$,"formula of the method (stats.py, compare.py, decompose.py)"
+n146,23 December 2026,"date of the rule, docs/PROTOCOL.md"
+n147,25 December,"date of the first table with a return, docs/PROTOCOL.md"
+n148,May 2020,"HOLDOUT_TWO_MONTHS, after_the_fact.py"
+n149,September 2025,"HOLDOUT_TWO_MONTHS, after_the_fact.py"
+n150,2010,"start of a check chosen after the result, after_the_fact.py"
+n151,"$$-D\,\Delta s + \tfrac{1}{2}\,C\,(\Delta s)^2 .$$","formula of the method (stats.py, compare.py, decompose.py)"
+n152,"""1.00"" would be 100%",explains the unit of a column
+n153,132 months,"length of the development period, config/study.toml"
+n154,x86-64,name of a kind of processor
+n155,1. Long-only,number of a question
+n156,5. Retuning,number of a question
+n157,6. All past months,number of a question
+n158,7. Classes,number of a question
+n159,2008-09,name of the crisis years in decomposition.csv
+n160,24 months,length of 2008 and 2009
+n161,"""2020""",name of a window of decomposition.csv and Figure 4
+n162,2005 to 2007,"models.fixed_score_months, config/study.toml"
+n163,20 instead of 100,"settings tried in the simulations and in the study, tests/test_regime.py and config/study.toml"
+n164,50 made-up histories,"number of histories without a change, tests/test_regime.py"
+n165,of 50 for,"number of histories without a change, tests/test_regime.py"
+n166,of 10 histories,"number of histories with a change, tests/test_regime.py"
+n167,of 10 for,"number of histories with a change, tests/test_regime.py"
+n168,depth 12,depth of the deeper trees in a check that is not part of this repository
+n169,0.85%,"growth of the tuning error with those trees, from the same check"
+n170,144a,name of a column
+n171,below 0.001,how a p-value below the last digit is printed

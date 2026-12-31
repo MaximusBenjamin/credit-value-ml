@@ -62,7 +62,16 @@ investment-grade flag is public, so nothing here is a claim about value within a
 ## Results
 
 <!-- numbers:start -->
-The results are not there yet.
+By a rule fixed before any result, the verdict is **"No detectable edge"** in both universes. From
+2008 to 2018 the XGBoost and the ridge portfolio both lose money after costs. In investment grade
+their Sharpe ratios after costs cannot be told apart. In high yield that of XGBoost is higher: the
+gap is +0.58 (95% interval +0.14 to +1.03) in those years and +0.43 (+0.05 to +0.81) in the
+holdout, 2019 to 2025. There its p-value, corrected for the two universes, is 0.062. That gap is
+fragile. From 2008 to 2018 it owes much to two months of the financial crisis, and it shrinks when
+risk is controlled in another way or without account data. None of these three drops was itself
+tested.
+
+The whole study, with its limits, is in [the paper](docs/PAPER.md).
 <!-- numbers:end -->
 
 The development period already settles the verdict, "No detectable edge" in both universes. What

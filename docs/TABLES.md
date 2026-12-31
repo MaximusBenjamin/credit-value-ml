@@ -172,6 +172,8 @@ What differs from the development tables:
 - No repeated tunings and no swaps of settings were run. So `chosen_settings.csv` has the runs
   `retuned` and `fixed` only, and `adapting.csv` only `fit_gap`, `sharpe_gap` and `edge_share`,
   over all months.
+- `adapting.csv`: `edge_share` counts 16 tuning dates, from 2018-01 to 2025-07; the two of 2018 are
+  also among the 24 of the development table.
 - `variants.json` and `adapting.csv`: the settings chosen once, `m1-fixed`, are those of the
   development run.
 - `decomposition.csv` has the window `2020` where the development table has `2008-09`.

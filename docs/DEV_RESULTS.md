@@ -1,4 +1,4 @@
-Written before the holdout was opened; the paper is the final text.
+Written before the holdout was opened; [the paper](PAPER.md) is the final text.
 
 # What the development results support
 
