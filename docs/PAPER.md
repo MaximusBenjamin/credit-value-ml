@@ -1,12 +1,12 @@
 # Can machine learning value corporate bonds better than a linear model?
 
-A study of US corporate bonds on public data
+A replication of internship work on US corporate bonds, on public data only
 
 Maximus Bakker
 
 ## Abstract
 
-By a rule fixed before any result, this study does not show that it can: in investment grade (IG) and in high yield (HY), the verdict is "No detectable edge". The rule also asks for a profit, and from 2008 to 2018 the portfolios of the flexible model, XGBoost, and of the linear one, ridge, both lose money after trading costs. The study explains credit spreads with public data, buys the cheapest fifth of the bonds, sells the dearest fifth short, and compares yearly Sharpe ratios (return divided by volatility) after costs. In these years the gap of XGBoost over ridge is -0.03 in IG. In HY it is +0.58 (95% interval +0.14 to +1.03), significant but fragile. Two crisis months bring most of the difference in return, the gap is far smaller under two other controls of risk, a comparison without a test, and without account data its interval includes zero. Among bonds of non-financial firms alone it is +0.03. In those years the simplest model, least squares within the month, is not beaten after costs. In the holdout, the years 2019 to 2025 that were kept apart until the end, the HY gap is +0.43 (+0.05 to +0.81), so it showed up again, still without an edge by the rule. Its p-value there, corrected for the two universes, is 0.062.
+By a rule fixed before any of its results, this study does not show that it can: in investment grade (IG) and in high yield (HY), the verdict is "No detectable edge". The rule also asks for a profit, and from 2008 to 2018 the portfolios of the flexible model, XGBoost, and of the linear one, ridge, both lose money after trading costs. The study replicates, on public data only, the author's work on valuing corporate bonds during an internship at Northern Trust; none of the firm's data, code or results are in it. It explains credit spreads, buys the cheapest fifth of the bonds, sells the dearest fifth short, and compares yearly Sharpe ratios (return divided by volatility) after costs. In these years the gap of XGBoost over ridge is -0.03 in IG. In HY it is +0.58 (95% interval +0.14 to +1.03), significant but fragile. Two crisis months bring most of the difference in return, the gap is far smaller under two other controls of risk, a comparison without a test, and without account data its interval includes zero. Among bonds of non-financial firms alone it is +0.03. In those years the simplest model, least squares within the month, is not beaten after costs. In the holdout, the years 2019 to 2025 that were kept apart until the end, the HY gap is +0.43 (+0.05 to +0.81), so it showed up again, still without an edge by the rule. Its p-value there, corrected for the two universes, is 0.062.
 
 ## 1 Introduction
 
@@ -17,6 +17,8 @@ To find the mistake one needs a *fair spread*: what a bond with these terms, fro
 > With the same bonds, the same input columns and the same dates, does a flexible model of the fair spread give a better value signal than a linear one, after measured trading costs and in a portfolio one could hold?
 
 The flexible model is XGBoost, a method that adds up many small decision trees. The linear one is ridge regression, which is least squares with a brake on large coefficients. Investment grade (IG), the safer half of the market, and high yield (HY), the riskier one, are judged separately. So there are two answers and no combined one.
+
+**Where this study comes from.** It is a replication, on public data, of the author's work on valuing corporate bonds during an internship at Northern Trust. It was written from scratch, on a new dataset, with the same main techniques: predict the spread a bond should pay, buy the bonds that pay more, sell those that pay less, compare machine learning with a linear model and classification with regression, tune with Optuna, and split the return into carry and spread change. It is not a like-for-like replication. The data, the inputs and parts of the design differ. The earlier work left out trading costs, and its models did not always see the same bonds or inputs; here costs are measured, and the linear and the flexible model get the same bonds and columns. So the numbers here need not match that work, and a difference has no single cause. None of the firm's data, code or results are in this study, and the firm did not take part in it or approve it.
 
 **The finding.** By the rule of this study there is no detectable edge in either universe. Four things stand behind that sentence:
 
@@ -37,7 +39,7 @@ For stocks, Geertsema and Lu (2023) find that machine learning values companies 
 
 The third group explains spreads for their own sake. Collin-Dufresne, Goldstein and Martin (2001) find that the variables theory asks for explain only a limited part of the changes in spreads, and that what is left moves together. Gilchrist and Zakrajšek (2012) split the spread into expected default and a remainder. Both are a warning for this study: what a model leaves unexplained is not all mispricing.
 
-**What is different here.** This study uses only public data, covers IG and HY, gives the linear and the flexible model the same columns, including the issuer's equity and accounts, charges measured costs, and fixed its rule for the answer before the first return of a model was calculated. None of these is new by itself.
+**What is different here.** This study uses only public data, covers IG and HY, gives the linear and the flexible model the same columns, including the issuer's equity and accounts, charges measured costs, and fixed its rule for the answer before the first return of one of its models was calculated. None of these is new by itself.
 
 The paper goes on with the data (Section 2) and the method (Section 3). Section 4 gives the main result, Section 5 how far it holds, Section 6 seven further questions, Section 7 the limits and Section 8 the conclusion.
 
@@ -521,7 +523,7 @@ This is a second look with fewer months and the same weakness, so it does not re
 
 **Seniority.** The data do not say which bonds are paid first in a default. A junior bond can look cheap for that reason alone.
 
-**The holdout** was locked, but it is not blind. The lock stops accidents, not intent: the raw files hold those years, and a record file opens them. Everybody knows roughly how credit markets did after 2019. Average returns of the publisher's own factors over the whole period were seen while the study was prepared. No holdout return of a model was.
+**The holdout** was locked, but it is not blind. The lock stops accidents, not intent: the raw files hold those years, and a record file opens them. Among other things, everybody knows roughly how credit markets did after 2019. Average returns of the publisher's own factors over the whole period were seen while the study was prepared. No holdout return of a model of this study had been seen.
 
 **Costs** are half the average dealer spread. That average includes small trades, and Edwards, Harris and Piwowar (2007) find that costs fall as trades get larger, so a large manager would probably pay less. In the other direction, a bond without a usable spread gets the median of similar bonds, which is clearly lower than what the same bonds cost a month earlier (a check whose table is not part of this repository). The column with double costs shows how much hangs on this. Selling every bond that has no row in a month makes turnover and costs too high, here as in Section 6.1; by how much was not measured. The cost of borrowing bonds to sell them short is not included, and neither is the cost of leverage. Real returns would be lower still, and what that does to the gap is unknown. How much money the portfolios could hold before they move prices was not measured either.
 

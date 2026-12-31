@@ -1,7 +1,12 @@
 # credit-value-ml
 
-Does machine learning judge the value of US corporate bonds better than a linear model? A study on
-public data only.
+Does machine learning judge the value of US corporate bonds better than a linear model? This study
+asks it on public data only. It is a replication of the author's work on valuing corporate bonds
+during an internship at Northern Trust. None of the firm's data, code or results are in it, and the
+firm did not take part in it or approve it. It was written from scratch, on a new dataset, with the
+same main techniques. It is not a like-for-like replication: the data, the inputs and parts of the
+design differ, so its numbers need not match that work. The introduction of
+[the paper](docs/PAPER.md) says more.
 
 ## The question
 
@@ -34,15 +39,15 @@ training window and predicting spread quintiles, never change that verdict.
 - **The one number.** The yearly Sharpe ratio of the XGBoost portfolio minus that of the ridge
   portfolio, both after costs, per universe. So the two are compared at equal risk.
 - **Periods.** 2008 to 2018 is for development. 2019 to 2025 is the holdout, which the code keeps
-  locked until it is opened once. It is closed to tuning but not blind: how credit markets behaved
-  in those years is widely known. There is one exception to the lock. To check the data against the
-  publisher's factor returns, one function reads bond returns of the whole period, beside only the
-  publisher's own value signals and spread and two market values of each bond. So
-  [results/reconciliation.csv](results/reconciliation.csv) shows mean factor returns that include
-  the holdout.
+  locked until it is opened once. It is closed to tuning but not blind: among other things, how
+  credit markets behaved in those years is widely known. There is one exception to the lock. To
+  check the data against the publisher's factor returns, one function reads bond returns of the
+  whole period, beside only the publisher's own value signals and spread and two market values of
+  each bond. So [results/reconciliation.csv](results/reconciliation.csv) shows mean factor returns
+  that include the holdout.
 
 "Machine learning adds value" is said of a universe only if all of these hold, fixed before any
-result ([docs/PROTOCOL.md](docs/PROTOCOL.md) says when each rule was fixed):
+result of this study ([docs/PROTOCOL.md](docs/PROTOCOL.md) says when each rule was fixed):
 
 1. The gap in Sharpe ratio is positive and significant at 5% in the development period, corrected
    for testing two universes.
@@ -62,7 +67,7 @@ investment-grade flag is public, so nothing here is a claim about value within a
 ## Results
 
 <!-- numbers:start -->
-By a rule fixed before any result, the verdict is **"No detectable edge"** in both universes. From
+By a rule fixed before any of its results, the verdict is **"No detectable edge"** in both universes. From
 2008 to 2018 the XGBoost and the ridge portfolio both lose money after costs. In investment grade
 their Sharpe ratios after costs cannot be told apart. In high yield that of XGBoost is higher: the
 gap is +0.58 (95% interval +0.14 to +1.03) in those years and +0.43 (+0.05 to +0.81) in the

@@ -1,11 +1,11 @@
 # The rules of the study, and when they were fixed
 
 The question, the decision rule, the periods and the settings were fixed before any return of a
-model was calculated. What was decided later is marked as later. Times are author times in git, by
-the author's clock (UTC+1): when a change was written. Some changes joined the main line later. For
-the rules, the settings and the code behind the first table that was at most five hours, and before
-that table was made. For some tools, tests and pages, the first version of this page among them, it
-was up to three days.
+model of this study was calculated. What was decided later is marked as later. Times are author
+times in git, by the author's clock (UTC+1): when a change was written. Some changes joined the main
+line later. For the rules, the settings and the code behind the first table that was at most five
+hours, and before that table was made. For some tools, tests and pages, the first version of this
+page among them, it was up to three days.
 
 ## The question
 
@@ -166,9 +166,9 @@ is not part of this repository:
   31 December came later.
 - The history was rewritten once before publication. The commit ids changed, the order and the
   times did not.
-- The holdout is not blind. Everybody knows roughly how credit markets did after 2019, and average
-  returns of the publisher's own factors over the whole period had been seen during the preparation.
-  No holdout return of a model of this study had been.
+- The holdout is not blind. Among other things, everybody knows roughly how credit markets did after
+  2019, and average returns of the publisher's own factors over the whole period had been seen
+  during the preparation. No holdout return of a model of this study had been.
 - The lock on the holdout stops accidents, not intent: the raw files hold those years, and a record
   file opens it.
 - Before publication some words on this page were corrected: what its times mean, what this

@@ -1,4 +1,4 @@
-By a rule fixed before any result, the verdict is **"No detectable edge"** in both universes. From
+By a rule fixed before any of its results, the verdict is **"No detectable edge"** in both universes. From
 2008 to 2018 the XGBoost and the ridge portfolio both lose money after costs. In investment grade
 their Sharpe ratios after costs cannot be told apart. In high yield that of XGBoost is higher: the
 gap is {{results/dev/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; difference; +.2f}} (95% interval {{results/dev/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; ci_low; +.2f}} to {{results/dev/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; ci_high; +.2f}}) in those years and {{results/holdout/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; difference; +.2f}} ({{results/holdout/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; ci_low; +.2f}} to {{results/holdout/comparison.csv; universe=hy,arm=m1,against=l1,setting=main,bonds=all; ci_high; +.2f}}) in the

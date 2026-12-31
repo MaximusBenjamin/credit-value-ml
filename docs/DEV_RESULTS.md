@@ -6,8 +6,9 @@ This covers return months 2008-01 to 2018-12. The holdout (2019 to 2025) was sti
 was written.
 
 **In both investment grade (IG) and high yield (HY), the verdict will be "No detectable edge",
-whatever the holdout shows.** The rule was fixed before any result. It asks, among other things,
-that the XGBoost portfolio earns more than zero after costs, and it does not in either universe.
+whatever the holdout shows.** The rule was fixed before any result of this study. It asks, among
+other things, that the XGBoost portfolio earns more than zero after costs, and it does not in either
+universe.
 
 The models are L0 (classic least squares), L1 (ridge, the linear opponent), M1 (XGBoost) and M2 (a
 small neural net). A gap is the yearly Sharpe ratio after costs of the first model minus that of the
@@ -138,8 +139,9 @@ number of checks.
 
 ## The other questions
 
-Seven more questions were fixed before any result. **No answer shows that something helps, and none
-changes the verdict.** All numbers are for 2008 to 2018 and, unless stated otherwise, after costs.
+Seven more questions were fixed before any result of this study. **No answer shows that something
+helps, and none changes the verdict.** All numbers are for 2008 to 2018 and, unless stated
+otherwise, after costs.
 
 Questions 1, 5, 6 and 7 are tested. Many tests give some lucky hits, so the p-values are corrected:
 over eight tests of the Sharpe ratio (return divided by how much it swings) and, separately, over
