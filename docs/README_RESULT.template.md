@@ -6,5 +6,3 @@ holdout, 2019 to 2025. The p-values, corrected for the two universes, are {{resu
 fragile. From 2008 to 2018 it owes much to two months of the financial crisis, and it shrinks when
 risk is controlled in another way, without account data, or among bonds of non-financial firms
 alone. None of these four drops was itself tested.
-
-The whole study, with its limits, is in [the paper](docs/PAPER.md).

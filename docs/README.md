@@ -4,6 +4,7 @@ This page says which module does what and in which order a result is made. Also 
 
 | Page | Says |
 |---|---|
+| [PAPER.md](PAPER.md) | the paper |
 | [PROTOCOL.md](PROTOCOL.md) | the rules of the study and when each was fixed |
 | [DATA.md](DATA.md) | the sources, files and columns |
 | [TABLES.md](TABLES.md) | every result file, column by column |
@@ -11,6 +12,7 @@ This page says which module does what and in which order a result is made. Also 
 | [BOX.md](BOX.md) | running jobs on the compute machine |
 | [CONVENTIONS.md](CONVENTIONS.md) | what to keep to when changing the code |
 | [COMMITS.md](COMMITS.md) | the commit ids written inside records, translated |
+| [PAPER.template.md](PAPER.template.md), [README_RESULT.template.md](README_RESULT.template.md), [paper_constants.csv](paper_constants.csv) | what `scripts/fill_numbers.py` fills the paper and the README from |
 
 Each module says more about itself at its top. To see the path run on made-up data, in one process
 and without a download: `uv run python -m cvml.demo`.

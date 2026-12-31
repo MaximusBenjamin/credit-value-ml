@@ -116,6 +116,8 @@ def cumulative(monthly: Tables, main: Tables) -> Figure:
     Each portfolio is scaled to the same yearly volatility, with one factor for
     each period, and the monthly returns are added up. With a holdout, its
     start is marked.
+
+    The tables are given by period, with the keys ``development`` and ``holdout``.
     """
     _need(monthly, "monthly_long_short", "universe", "bonds", "model", "month", "ret")
     _need(main, "main", "universe", "bonds", "model", "leverage_for_target_volatility")
@@ -162,6 +164,8 @@ def gaps(comparison: Tables) -> Figure:
 
     ``comparison`` holds ``comparison.csv``. Each row of each period is drawn
     with its 95% interval; a row without numbers says how many months it has.
+
+    The tables are given by period, with the keys ``development`` and ``holdout``.
     """
     columns = ("universe", "arm", "against", "setting", "bonds", "n_months")
     _need(comparison, "comparison", *columns, "difference", "ci_low", "ci_high")
@@ -224,6 +228,8 @@ def sharpe_parts(main: Tables) -> Figure:
 
     ``main`` holds ``main.csv``. The parts above and below zero are stacked, and
     a diamond marks their sum, the Sharpe ratio.
+
+    The tables are given by period, with the keys ``development`` and ``holdout``.
     """
     columns = [column for column, *_ in _PARTS]
     _need(main, "main", "universe", "bonds", "model", "sharpe", *columns)
@@ -268,6 +274,8 @@ def depth(chosen: Tables) -> Figure:
     ``chosen`` holds ``chosen_settings.csv``. A bar spans the depths chosen at a
     date that was tuned more than once: the noise of the choice. A date in both
     periods is drawn once, with the values of the development period.
+
+    The tables are given by period, with the keys ``development`` and ``holdout``.
     """
     _need(chosen, "chosen_settings", "universe", "date", "run", "depth", "median_cs")
     table = pl.concat(
@@ -337,6 +345,8 @@ def parts_by_period(decomposition: Tables) -> Figure:
 
     ``decomposition`` holds ``decomposition.csv``. A window is every month of a
     period, a crisis, or the months outside the crises.
+
+    The tables are given by period, with the keys ``development`` and ``holdout``.
     """
     columns = [column for column, *_ in _PARTS]
     _need(decomposition, "decomposition", "universe", "arm", "period", "total", *columns)
@@ -459,6 +469,10 @@ def _periods(tables: Tables) -> list[str]:
 
 
 def _need(tables: Tables, name: str, *columns: str) -> None:
+    unknown = [period for period in tables if period not in _FOLDERS]
+    if unknown or not tables:
+        given = f"unknown period {', '.join(unknown)}" if unknown else "no table"
+        raise ValueError(f"{name}.csv: {given}; the periods are {' and '.join(_FOLDERS)}")
     for period, table in tables.items():
         missing = [column for column in columns if column not in table.columns]
         if missing:

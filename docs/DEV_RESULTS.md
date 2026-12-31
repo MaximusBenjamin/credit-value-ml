@@ -135,7 +135,7 @@ number of checks.
   [cost_summary.csv](../results/cost_summary.csv): a median half-spread of 14.8 against 18.6 basis
   points in 2018. That table holds costs only, no returns. Many readers will expect the opposite.
   Longer maturities in IG may explain it, but that has not been checked: there is no table of
-  half-spreads by maturity yet.
+  half-spreads by maturity.
 
 ## The other questions
 

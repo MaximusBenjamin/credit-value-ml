@@ -215,6 +215,18 @@ def test_a_missing_row_is_named(root: Path) -> None:
         figures.main([], root=root)
 
 
+def test_tables_by_an_unknown_period_or_none_are_refused(made: Path) -> None:
+    for draw, names in figures._FIGURES.values():
+        tables = [_tables(made, name) for name in names]
+        misnamed = [{"dev": given["development"]} for given in tables]
+        mixed = [{"dev": given["development"], "holdout": given["holdout"]} for given in tables]
+        for given in (misnamed, mixed):
+            with pytest.raises(ValueError, match=r"unknown period dev;.*development and holdout"):
+                draw(*given)
+        with pytest.raises(ValueError, match="no table"):
+            draw(*[{}] * len(names))
+
+
 def test_cumulative_adds_up_the_returns_at_equal_risk(made: Path) -> None:
     monthly, main = _tables(made, "monthly_long_short"), _tables(made, "main")
     figure = figures.cumulative(monthly, main)

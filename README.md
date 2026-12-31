@@ -75,26 +75,43 @@ holdout, 2019 to 2025. The p-values, corrected for the two universes, are 0.031 
 fragile. From 2008 to 2018 it owes much to two months of the financial crisis, and it shrinks when
 risk is controlled in another way, without account data, or among bonds of non-financial firms
 alone. None of these four drops was itself tested.
+<!-- numbers:end -->
 
 The whole study, with its limits, is in [the paper](docs/PAPER.md).
-<!-- numbers:end -->
 
 The development period already settles the verdict, "No detectable edge" in both universes. What
 those results support, and what they do not, is in [docs/DEV_RESULTS.md](docs/DEV_RESULTS.md).
 
 ## Run the example
 
-A small run of the same path on made-up data. It needs [uv](https://docs.astral.sh/uv/), and no
-download of data, no GPU and no other machine.
+A small run of the same path on made-up data. It needs [uv](https://docs.astral.sh/uv/) and Python
+3.12, which `uv` fetches itself if it is missing, and no download of data, no GPU and no other machine.
 
 ```sh
+git clone https://github.com/MaximusBenjamin/credit-value-ml.git
+cd credit-value-ml
 uv sync
 uv run python -m cvml.demo
 ```
 
 It builds an artificial panel, fits the linear and the tree model with fixed settings, sorts, takes
 off costs and prints the gap in Sharpe ratio with its interval. It took about a minute and a half on
-a 14-core Mac. **The data are invented, so the numbers say nothing about real bonds.**
+a 14-core Mac and ends like this:
+
+```text
+MADE-UP DATA. Yearly Sharpe ratio of the long-short portfolio over 48 months,
+net of trading costs:
+
+universe     L1     M1   M1 - L1   95% interval
+IG         0.85   0.63     -0.22   -0.85 to 0.40
+HY         1.71   2.11      0.40   -0.77 to 1.57
+```
+
+`L1` is the ridge model and `M1` is XGBoost. The numbers can differ a little on another system.
+**The data are invented, so the numbers say nothing about real bonds.**
+
+The tests run with `uv run pytest`, in about half an hour on the same Mac; those that need the data
+or a GPU are skipped. See [tests/README.md](tests/README.md).
 
 ## Get the data
 
