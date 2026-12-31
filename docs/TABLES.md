@@ -156,7 +156,8 @@ The tables of return months 2019-01 to 2025-11, 83 months, made by the same comm
 `classification.csv`, `comparison.csv`, `decomposition.csv`, `decomposition_limits.csv`,
 `decomposition_third.csv`, `fit.csv`, `fit_variants.csv`, `longonly.csv`, `main.csv`,
 `missing.csv`, `monthly_long_short.csv`, `risk_control.csv`, `secondary_tests.csv`, and the records
-`signals.json` and `variants.json`. The signals were made at `30847ca` and the variants at
+`signals.json` and `variants.json`. `after_the_fact.csv` is there too; it was added after the
+holdout was read and is described with its namesake below. The signals were made at `30847ca` and the variants at
 `4cdcfd9`, commits that add only the record and result files.
 
 What differs from the development tables:
@@ -268,16 +269,18 @@ The monthly returns behind `main.csv`, all decimals **per month**.
 | `ret` | `gross` less `cost` |
 | `ret_bgn` | the same with the return from a price of the next month |
 
-### `results/dev/after_the_fact.csv`
+### `results/dev/after_the_fact.csv` and `results/holdout/after_the_fact.csv`
 
-`python -m cvml.evaluate.after_the_fact`, from `monthly_long_short.csv` alone. Code of `91427fc`.
+`python -m cvml.evaluate.after_the_fact` (with `--period holdout` for the second), from
+`monthly_long_short.csv` alone. The first is of the code of `91427fc`.
 **These checks were chosen after the result was seen. They decide nothing and no p-value is
-corrected for the number of rows.**
+corrected for the number of rows.** Those of the holdout were added on 31 December 2026, after the
+holdout was read.
 
 | Column | Meaning |
 |---|---|
 | `universe`, `arm`, `against` | the pair |
-| `check` | `after_costs`, `before_costs`, `without_two_months` (2008-12 and 2009-03 left out), `from_2010` |
+| `check` | `after_costs`, `before_costs`, `without_two_months` (left out: 2008-12 and 2009-03; in the holdout 2020-05 and 2025-09), `from_2010` (not in the holdout) |
 | `n_months` | months used |
 | `sharpe_arm`, `sharpe_against`, `difference`, `p_value`, `ci_low`, `ci_high` | yearly Sharpe ratios and their gap |
 | `return_gap`, `return_gap_p_value` | gap in mean return per year, not at equal risk, and its p-value |

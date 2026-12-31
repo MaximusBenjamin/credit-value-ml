@@ -1,12 +1,18 @@
-"""Checks of the development result that were chosen after it was seen.
+"""Checks of a result that were chosen after it was seen.
 
 ::
 
-    python -m cvml.evaluate.after_the_fact
+    python -m cvml.evaluate.after_the_fact [--period holdout]
 
-reads ``results/dev/monthly_long_short.csv`` and writes ``after_the_fact.csv``
-beside it. It needs no data file and no model. **Nothing here is part of the
-decision rule, and no p-value is corrected for the number of rows.**
+reads ``monthly_long_short.csv`` in ``results/dev`` or ``results/holdout`` and
+writes ``after_the_fact.csv`` beside it. It needs no data file and no model.
+**Nothing here is part of the decision rule, and no p-value is corrected for the
+number of rows.**
+
+The checks of the holdout were added on 31 December 2026, after the holdout was
+read, so that the two months that carry much of its high-yield gap can be seen as
+those of the development period can. They decide nothing. The holdout has no
+``from_2010``.
 
 One row per universe, pair of :data:`PAIRS` and check of :data:`CHECKS`, on the
 bond-months that all four models score. Sharpe ratios and returns are per year.
@@ -16,9 +22,11 @@ return gaps. Each gap has its own two-sided p-value. The test needs months witho
 a hole, so ``without_two_months`` has none.
 """
 
+import argparse
 import logging
 import math
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import polars as pl
@@ -27,37 +35,44 @@ from cvml import run_signals
 from cvml.config import Config, load_config
 from cvml.evaluate import compare, stats
 
-__all__ = ["CHECKS", "PAIRS", "TWO_MONTHS", "after_the_fact", "main"]
+__all__ = ["CHECKS", "HOLDOUT_TWO_MONTHS", "PAIRS", "TWO_MONTHS", "after_the_fact", "main"]
 
 # The primary comparison, the other flexible model, and what classic least squares does.
 PAIRS = (("m1", "l1"), ("m2", "l1"), ("m1", "l0"), ("l1", "l0"))
 CHECKS = ("after_costs", "before_costs", "without_two_months", "from_2010")
 # The two return months that add most to the gap of M1 over L1 in high yield.
 TWO_MONTHS = ("2008-12", "2009-03")
+HOLDOUT_TWO_MONTHS = ("2020-05", "2025-09")
 
 _log = logging.getLogger(__name__)
 
 
-def after_the_fact(monthly: pl.DataFrame, config: Config) -> pl.DataFrame:
+def after_the_fact(
+    monthly: pl.DataFrame, config: Config, period: str = "development"
+) -> pl.DataFrame:
     """The checks chosen after the result, from the monthly returns of the main result.
 
     ``monthly`` is ``monthly_long_short.csv``: ``universe``, ``bonds``, ``model``,
     ``month`` (``YYYY-MM``), ``gross`` and ``ret`` (decimals per month). ``config``
-    gives the settings of the test. Returns one row per universe, pair of
-    :data:`PAIRS` and check of :data:`CHECKS`: ``universe``, ``arm``, ``against``,
+    gives the settings of the test. ``period`` is ``development`` or ``holdout``, the
+    period of ``monthly``. Returns one row per universe, pair of :data:`PAIRS` and
+    check of :data:`CHECKS`, in the holdout all but ``from_2010``: ``universe``,
+    ``arm``, ``against``,
     ``check``, ``n_months``, ``sharpe_arm``, ``sharpe_against``, ``difference``,
     ``p_value``, ``ci_low``, ``ci_high``, ``return_gap``, ``return_gap_p_value`` and
     ``summed_return_gap``. Sharpe ratios and return gaps are per year.
     """
     monthly = monthly.filter(bonds="all").sort("month")
+    holdout = period == "holdout"
     kept = {
-        "without_two_months": ~pl.col("month").is_in(TWO_MONTHS),
+        "without_two_months": ~pl.col("month").is_in(HOLDOUT_TWO_MONTHS if holdout else TWO_MONTHS),
         "from_2010": pl.col("month") >= "2010-01",
     }
+    checks = [check for check in CHECKS if not (holdout and check == "from_2010")]
     rows = []
     for universe in run_signals.UNIVERSES:
         for arm, against in PAIRS:
-            for check in CHECKS:
+            for check in checks:
                 column = "gross" if check == "before_costs" else "ret"
                 a, b = (
                     monthly.filter(kept.get(check, pl.lit(True)), universe=universe, model=name)
@@ -95,15 +110,21 @@ def _gaps(
     return row
 
 
-def main(folder: Path | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, folder: Path | None = None) -> int:
     """Write ``after_the_fact.csv`` beside ``monthly_long_short.csv``.
 
-    ``folder`` holds that file and receives the table, by default the development
-    results. Returns the exit code, 0. Raises :class:`OSError` without the file.
+    ``argv`` are the arguments, ``--period development`` (the default) or
+    ``--period holdout``. ``folder`` holds that file and receives the table, by
+    default the results of the period. Returns the exit code, 0. Raises
+    :class:`OSError` without the file.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    folder = folder or run_signals.results_dir("development")
-    table = after_the_fact(pl.read_csv(folder / "monthly_long_short.csv"), load_config())
+    parser = argparse.ArgumentParser(prog="python -m cvml.evaluate.after_the_fact")
+    run_signals.add_period_argument(parser)
+    period = parser.parse_args(argv).period
+    folder = folder or run_signals.results_dir(period)
+    monthly = pl.read_csv(folder / "monthly_long_short.csv")
+    table = after_the_fact(monthly, load_config(), period)
     table.write_csv(folder / "after_the_fact.csv", float_precision=10)
     _log.info("wrote %s (%d rows)", folder / "after_the_fact.csv", table.height)
     return 0

@@ -59,7 +59,7 @@ All paths are below `src/cvml/`.
 | `evaluate/decompose.py` | splits a return into carry, spread change, defaults and the rest |
 | `evaluate/reconcile.py` | rebuilds the publisher's value factors, as a check of data and timing |
 | `evaluate/main_result.py` | the main tables: every model, and XGBoost against ridge |
-| `evaluate/after_the_fact.py` | checks of the development result chosen after it was seen |
+| `evaluate/after_the_fact.py` | checks of a result chosen after it was seen |
 | `evaluate/decompose_report.py` | how much of each model's return is carry |
 | `evaluate/risk_control.py` | duration-times-spread against duration plus spread |
 | `evaluate/missing.py` | what dropping bonds with missing accounts does |
