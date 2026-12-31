@@ -78,13 +78,15 @@ over all bonds.
 
 ### `results/checks.csv`
 
-Written by hand from the output of tests. These are numbers that no result table holds;
+Copied from the output of tests. These are numbers that no result table holds, or that follow from
+one by a short calculation;
 `scripts/fill_numbers.py` reads them, and the result tables, to fill in the numbers of the paper.
-The `c45_` and `long_only_` rows are of the code of `7708681`, the others of `4966e22`.
+The `c45_` and `long_only_` rows are of the code of `7708681`, the `replaced_share_` and `fit_r2_`
+rows follow from the committed tables, the others are of `4966e22`.
 
 | Column | Meaning |
 |---|---|
-| `name` | the names with `hy_bonds` in them: fewest (`min`) and most (`max`) HY bonds in a month of the made-up panel that the neural net is judged on, and (`four_times`) of one with four times the issuers. `long_only_forced_sales_ig`, `_hy`: mean share of the long-only portfolio a month that has to be sold, sorting on the published spread. `regime_`: counts of the time lines of `regime_check.csv`, per universe. In the still world: the retuned settings fit significantly better (`still_fit_helps`) or significantly worse (`still_fit_worse`) than the fixed ones, and the interval of the own-date advantage lies above 0 (`still_own_date_above`); the last also in the changing world (`changed_own_date_above`). `default_events`, `default_events_not_reached`: defaults in the whole bond file, 2002 to 2025, and those that no month-to-month return reaches |
+| `name` | the names with `hy_bonds` in them: fewest (`min`) and most (`max`) HY bonds in a month of the made-up panel that the neural net is judged on, and (`four_times`) of one with four times the issuers. `long_only_forced_sales_ig`, `_hy`: mean share of the long-only portfolio a month that has to be sold, sorting on the published spread. `regime_`: counts of the time lines of `regime_check.csv`, per universe. In the still world: the retuned settings fit significantly better (`still_fit_helps`) or significantly worse (`still_fit_worse`) than the fixed ones, and the interval of the own-date advantage lies above 0 (`still_own_date_above`); the last also in the changing world (`changed_own_date_above`). `default_events`, `default_events_not_reached`: defaults in the whole bond file, 2002 to 2025, and those that no month-to-month return reaches. `replaced_share_`: share of the long-short portfolio that is replaced in a month, 2008 to 2018, half of `turnover` in `results/dev/main.csv`. `fit_r2_`: average over the months of `r2` in `results/dev/fit.csv`, protocol b |
 | `value` | a count, or a share from 0 to 1 |
 | `made_by` | the test that prints or asserts the number |
 

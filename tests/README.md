@@ -97,6 +97,7 @@ that the test covers. This is what each one checks.
 | C82 | the verdict follows the rule for every combination of the six conditions |
 | C83 | the market and carry factors, worked by hand |
 | C105 | months with too few bonds stop the run or leave a row without numbers |
+| C114 | the replaced shares and fit averages of `checks.csv` follow from the committed tables |
 
 ### Retuning
 
