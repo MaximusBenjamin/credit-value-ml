@@ -1,12 +1,12 @@
 # credit-value-ml
 
 Does machine learning judge the value of US corporate bonds better than a linear model? This study
-asks it on public data only. It is a replication of the author's work on valuing corporate bonds
-during an internship at Northern Trust. None of the firm's data, code or results are in it, and the
-firm did not take part in it or approve it. The approach was rebuilt from scratch, without reusing
-any of the original code, on a new dataset and with the same main techniques. It is not a
-like-for-like replication: the data, the inputs and parts of the design differ, so its numbers need
-not match that work. The introduction of [the paper](docs/PAPER.md) says more.
+asks it on public data only. I worked on this question during my internship at Northern Trust, and
+here I repeat my own work with data anyone can get. None of the firm's data, code or results are in
+it, and the firm did not take part in it or approve it. I rebuilt the approach from scratch, without
+reusing any of the original code, on a new dataset and with the same main techniques. The data, the
+inputs and parts of the design differ, so the numbers here need not match my earlier ones. The
+introduction of [the paper](docs/PAPER.md) says more.
 
 ## The question
 

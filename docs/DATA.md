@@ -1,7 +1,7 @@
 # Data
 
-The study uses public data only. It is a replication of the author's work on valuing corporate
-bonds during an internship at Northern Trust, and none of the firm's data is in it: every result
+The study uses public data only. It repeats my own work on valuing corporate bonds during my
+internship at Northern Trust, and none of the firm's data is in it: every result
 about real bonds comes from the two public sources below. No data file is committed: you download
 the publishers' files yourself, and the code checks that they are the pinned ones.
 
